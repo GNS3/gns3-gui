@@ -94,6 +94,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
         self._adding_rectangle = False
         self._adding_ellipse = False
         self._adding_line = False
+        self._shape_preview = None
+        self._shape_origin = None
         self._newlink = None
         self._navigation_mode = "hand"
         self._selection_origin = None
@@ -210,6 +212,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         # reset the lock button
         self._main_window.uiLockAllAction.setChecked(False)
 
+        self.cancelShapeDrawing()
         # clear all objects on the scene
         self.scene().clear()
 
@@ -590,18 +593,16 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._main_window.uiAddNoteAction.setChecked(False)
             self._restoreNavigationCursor()
             self._adding_note = False
-        elif event.button() == QtCore.Qt.MouseButton.LeftButton and self._adding_rectangle:
-            pos = self.mapToScene(event.position().toPoint())
-            self.createDrawingItem("rect", int(pos.x()), int(pos.y()), 1)
-            self._main_window.uiDrawRectangleAction.setChecked(False)
-            self._restoreNavigationCursor()
-            self._adding_rectangle = False
-        elif event.button() == QtCore.Qt.MouseButton.LeftButton and self._adding_ellipse:
-            pos = self.mapToScene(event.position().toPoint())
-            self.createDrawingItem("ellipse", int(pos.x()), int(pos.y()), 1)
-            self._main_window.uiDrawEllipseAction.setChecked(False)
-            self._restoreNavigationCursor()
-            self._adding_ellipse = False
+        elif event.button() == QtCore.Qt.MouseButton.LeftButton and (self._adding_rectangle or self._adding_ellipse):
+            self._shape_origin = self.mapToScene(event.position().toPoint())
+            self._shape_preview = (QtWidgets.QGraphicsRectItem() if self._adding_rectangle
+                                   else QtWidgets.QGraphicsEllipseItem())
+            self._shape_preview.setPen(QtGui.QPen(QtGui.QColor("#3484c6"), 1))
+            self._shape_preview.setBrush(QtGui.QColor(52, 132, 198, 40))
+            self._shape_preview.setZValue(1000000)
+            self.scene().addItem(self._shape_preview)
+            event.accept()
+            return
         elif event.button() == QtCore.Qt.MouseButton.LeftButton and self._adding_line:
             pos = self.mapToScene(event.position().toPoint())
             self.createDrawingItem("line", int(pos.x()), int(pos.y()), 1)
@@ -666,6 +667,20 @@ class GraphicsView(QtWidgets.QGraphicsView):
         :param: QMouseEvent instance
         """
 
+        if self._shape_preview is not None and event.button() == QtCore.Qt.MouseButton.LeftButton:
+            rect = QtCore.QRectF(self._shape_origin, self.mapToScene(event.position().toPoint())).normalized()
+            kind = "rect" if self._adding_rectangle else "ellipse"
+            self.cancelShapeDrawing()
+            if rect.width() >= 1 and rect.height() >= 1:
+                item = self.createDrawingItem(kind, rect.x(), rect.y(), 1, create=False)
+                item.setWidthAndHeight(rect.width(), rect.height())
+                if StyleEditorDialog(self, [item]).exec() == QtWidgets.QDialog.DialogCode.Accepted:
+                    item.create()
+                else:
+                    self.discardDraft(item)
+            event.accept()
+            return
+
         if self._selection_origin is not None and event.button() == QtCore.Qt.MouseButton.RightButton:
             position = event.position().toPoint()
             self._updateSelectionRectangle(position)
@@ -720,6 +735,17 @@ class GraphicsView(QtWidgets.QGraphicsView):
         self._topology.removeDrawing(item)
         if item.scene() is self.scene():
             self.scene().removeItem(item)
+
+
+    def cancelShapeDrawing(self):
+        if self._shape_preview is not None:
+            self.scene().removeItem(self._shape_preview)
+        self._shape_preview = None
+        self._shape_origin = None
+        self._adding_rectangle = self._adding_ellipse = False
+        self._main_window.uiDrawRectangleAction.setChecked(False)
+        self._main_window.uiDrawEllipseAction.setChecked(False)
+        self._restoreNavigationCursor()
 
 
     def wheelEvent(self, event):
@@ -787,6 +813,11 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._endSelectionRectangle(restore=True)
             event.accept()
             return
+        if event.key() == QtCore.Qt.Key.Key_Escape and self._shape_preview is not None:
+            self.cancelShapeDrawing()
+            event.accept()
+            return
+
         if event.key() == QtCore.Qt.Key.Key_Delete:
             # check if we are editing an LabelItem instance, then send the delete key event to it
             for item in self.scene().selectedItems():
@@ -802,6 +833,11 @@ class GraphicsView(QtWidgets.QGraphicsView):
 
         :param event: QMouseEvent instance
         """
+
+        if self._shape_preview is not None:
+            self._shape_preview.setRect(QtCore.QRectF(self._shape_origin, self.mapToScene(event.position().toPoint())).normalized())
+            event.accept()
+            return
 
         if self._selection_origin is not None:
             self._updateSelectionRectangle(event.position().toPoint())
@@ -1914,6 +1950,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._dragging = False
             self._pan_origin = None
             self._restoreNavigationCursor()
+        if self._shape_preview is not None:
+            self.cancelShapeDrawing()
         super().focusOutEvent(event)
 
     def drawBackground(self, painter, rect):
