@@ -77,3 +77,13 @@ def test_line_toolbar_switches_between_authoring_tools(real_main_window):
     assert window.uiGraphicsView._adding_rectangle
     assert not window.uiGraphicsView._adding_line
     assert not window.uiDrawLineAction.isChecked()
+
+
+def test_drawing_tools_are_exclusive(real_main_window):
+    window = real_main_window
+    window.uiDrawRectangleAction.trigger()
+    window.uiDrawEllipseAction.trigger()
+    assert window.uiGraphicsView._adding_ellipse
+    assert not window.uiGraphicsView._adding_rectangle
+    assert window.uiDrawEllipseAction.isChecked()
+    assert not window.uiDrawRectangleAction.isChecked()
