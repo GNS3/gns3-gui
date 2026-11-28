@@ -41,6 +41,7 @@ from .dialogs.symbol_selection_dialog import SymbolSelectionDialog
 from .dialogs.idlepc_dialog import IdlePCDialog
 from .dialogs.console_command_dialog import ConsoleCommandDialog
 from .dialogs.file_editor_dialog import FileEditorDialog
+from .dialogs.image_properties_dialog import ImagePropertiesDialog
 from .dialogs.node_info_dialog import NodeInfoDialog
 from .local_config import LocalConfig
 from .progress import Progress
@@ -326,6 +327,23 @@ class GraphicsView(QtWidgets.QGraphicsView):
         """
 
         image_item = ImageItem(image_path=image_path, project=self._topology.project())
+        size = image_item.boundingRect().size()
+        if size.width() <= 0 or size.height() <= 0:
+            QtWidgets.QMessageBox.critical(self, "Image", "Could not read the image size from {}".format(image_path))
+            return
+
+        image_dialog = ImagePropertiesDialog(self, size.width(), size.height())
+        image_dialog.show()
+        if not image_dialog.exec():
+            return
+        width, height = image_dialog.dimensions()
+        image_item.setKeepAspectRatio(image_dialog.keepAspectRatio())
+        if (width, height) != (size.width(), size.height()) or not image_item.keepAspectRatio():
+            # keep the image centered where it would have been
+            center = image_item.mapToScene(image_item.boundingRect().center())
+            image_item.setDimensions(width, height)
+            image_item.setPos(image_item.pos() + center - image_item.mapToScene(image_item.boundingRect().center()))
+
         image_item.create()
         self.scene().addItem(image_item)
         self._topology.addDrawing(image_item)
