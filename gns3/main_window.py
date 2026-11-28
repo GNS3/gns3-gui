@@ -1176,33 +1176,21 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         super().resizeEvent(event)
 
     def _setupNavigationActions(self):
-        """Hand and Selection decide what a left drag on empty canvas does."""
+        """Hand and Selection decide what a left drag on empty canvas does.
+
+        Their icons come from the GUI style (see Style), like the other toolbar actions.
+        """
         self._navigation_actions = QtGui.QActionGroup(self)
         self._navigation_actions.setExclusive(True)
-        for mode, title, help_text, cursor_shape in (
-            ("hand", "Hand", "Hand: drag empty canvas with the left mouse button to pan; right-drag selects", QtCore.Qt.CursorShape.OpenHandCursor),
-            ("selection", "Selection", "Selection: drag empty canvas with the left mouse button to select", QtCore.Qt.CursorShape.ArrowCursor),
+        for mode, title, help_text in (
+            ("hand", "Hand", "Hand: drag empty canvas with the left mouse button to pan; right-drag selects"),
+            ("selection", "Selection", "Selection: drag empty canvas with the left mouse button to select"),
         ):
             action = QtGui.QAction(title, self)
             action.setObjectName("ui" + title + "Action")
             action.setCheckable(True)
             action.setToolTip(help_text)
             action.setStatusTip(help_text)
-            # Native cursor artwork follows the desktop's pointer theme.
-            pixmap = QtGui.QCursor(cursor_shape).pixmap()
-            if pixmap.isNull():
-                pixmap = QtGui.QPixmap(32, 32)
-                pixmap.fill(QtCore.Qt.GlobalColor.transparent)
-                painter = QtGui.QPainter(pixmap)
-                painter.setPen(QtGui.QPen(QtGui.QColor("#3484c6"), 2))
-                painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-                points = ([(9, 28), (5, 17), (8, 15), (12, 19), (12, 5), (15, 5),
-                           (15, 15), (18, 8), (21, 9), (20, 16), (24, 12), (27, 14),
-                           (25, 24), (22, 28)] if mode == "hand" else
-                          [(7, 3), (7, 27), (13, 21), (18, 29), (22, 27), (17, 19), (26, 19)])
-                painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in points]))
-                painter.end()
-            action.setIcon(QtGui.QIcon(pixmap))
             self._navigation_actions.addAction(action)
             self.uiAnnotationToolBar.addAction(action)
             button = self.uiAnnotationToolBar.widgetForAction(action)
