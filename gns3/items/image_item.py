@@ -19,9 +19,20 @@
 Graphical representation of an image on the QGraphicsScene.
 """
 
-from ..qt import QtSvgWidgets
+import math
+import xml.etree.ElementTree as ET
+
+from ..qt import QtSvgWidgets, QtCore, QtGui, qslot
 from ..qt.qimage_svg_renderer import QImageSvgRenderer
 from .drawing_item import DrawingItem
+
+import logging
+log = logging.getLogger(__name__)
+
+SVG_NS = "http://www.w3.org/2000/svg"
+XLINK_NS = "http://www.w3.org/1999/xlink"
+ET.register_namespace("", SVG_NS)
+ET.register_namespace("xlink", XLINK_NS)
 
 
 class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
@@ -30,9 +41,21 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
     Class to insert an image on the scene.
     """
 
+    # Image dimensions accepted from the dialog and from resizing
+    MIN_SIZE = 1
+    MAX_SIZE = 1000000
+
+    # Distance (in screen pixels) from an edge where resizing starts
+    RESIZE_MARGIN = 7
+
     def __init__(self, image_path=None, pos=None, svg=None, **kws):
 
         self._image_path = image_path
+        self._keep_aspect_ratio = True
+        self._resize_edge = None
+        self._resize_data = None
+        self._resize_dimensions = None
+        self._resize_cancelled = False
         # Because we call the Qt C++ code we need to handle the case of pos is None otherwise we will get a conversion error
         if pos:
             super().__init__(pos=pos, **kws)
@@ -52,6 +75,7 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         if svg:
             svg = self.fromSvg(svg)
 
+        self.setAcceptHoverEvents(True)
         if 'z' in kws.keys():
             self.setZValue(kws['z'])
 
@@ -66,9 +90,48 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
 
         super().paint(painter, option, widget)
         self.drawLayerInfo(painter)
+        if self.isSelected() and not self.locked():
+            # Resize handles keep the same on-screen size at any zoom level
+            size = 6 / self._viewScale()
+            rect = self.boundingRect().adjusted(size / 2, size / 2, -size / 2, -size / 2)
+            painter.save()
+            # colors from the current style, like the rest of the selection
+            painter.setPen(QtGui.QPen(option.palette.color(QtGui.QPalette.ColorRole.Highlight), 0))
+            painter.setBrush(option.palette.color(QtGui.QPalette.ColorRole.Base))
+            for point in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
+                painter.drawRect(QtCore.QRectF(point.x() - size / 2, point.y() - size / 2, size, size))
+            painter.restore()
 
     def fromSvg(self, svg):
-        renderer = QImageSvgRenderer(svg)
+
+        try:
+            root = ET.fromstring(svg.encode("utf-8"))
+        except ET.ParseError:
+            # Let Qt render what it can, like before
+            log.warning("Could not parse the image SVG, it cannot be resized")
+            renderer = QImageSvgRenderer(svg)
+            self.setSharedRenderer(renderer)
+            return
+
+        if root.get("data-gns3-keep-aspect") is None:
+            # Never resized: keep the SVG exactly as before
+            renderer = QImageSvgRenderer(svg)
+            self.setSharedRenderer(renderer)
+            return
+
+        # The server extracts an embedded image that is a direct child of the SVG
+        # into a separate file and rebuilds the SVG with the image's own size,
+        # which would lose the new size. An SVG <g> element around the image
+        # keeps the SVG as it is without changing how it renders.
+        for index, child in enumerate(list(root)):
+            if child.tag == "{%s}image" % SVG_NS:
+                root.remove(child)
+                group = ET.Element("{%s}g" % SVG_NS)
+                group.append(child)
+                root.insert(index, group)
+
+        self._keep_aspect_ratio = root.get("data-gns3-keep-aspect") != "false"
+        renderer = QImageSvgRenderer(ET.tostring(root, encoding="unicode"))
         self.setSharedRenderer(renderer)
 
     def toSvg(self):
@@ -76,3 +139,248 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         Return an SVG version of the shape
         """
         return self.renderer().svg()
+
+    def keepAspectRatio(self):
+        """
+        Returns whether resizing keeps the aspect ratio.
+
+        :returns: boolean
+        """
+
+        return self._keep_aspect_ratio
+
+    def setKeepAspectRatio(self, keep_aspect_ratio):
+        """
+        Sets whether resizing keeps the aspect ratio.
+
+        :param keep_aspect_ratio: boolean
+        """
+
+        self._keep_aspect_ratio = keep_aspect_ratio
+
+    def setDimensions(self, width, height):
+        """
+        Sets the image size, stored in the SVG so the server keeps it.
+
+        :param width: width in scene units
+        :param height: height in scene units
+        """
+
+        for value in (width, height):
+            if not math.isfinite(value) or not self.MIN_SIZE <= value <= self.MAX_SIZE:
+                raise ValueError("Image dimensions must be between {} and {}".format(self.MIN_SIZE, self.MAX_SIZE))
+        # Qt sizes the item from the renderer's default size, which is in whole
+        # pixels; a fractional size would make the item differ from the SVG
+        width, height = max(self.MIN_SIZE, round(width)), max(self.MIN_SIZE, round(height))
+        root = ET.fromstring(self.renderer().svg().encode("utf-8"))
+        current = self.boundingRect()
+        if not root.get("viewBox"):
+            # The original coordinates, scaled to the new size
+            root.set("viewBox", "0 0 {} {}".format(format(current.width(), ".15g"), format(current.height(), ".15g")))
+        root.set("width", format(width, ".15g"))
+        root.set("height", format(height, ".15g"))
+        root.set("preserveAspectRatio", "none")
+        root.set("data-gns3-keep-aspect", "true" if self._keep_aspect_ratio else "false")
+        self.prepareGeometryChange()
+        self.fromSvg(ET.tostring(root, encoding="unicode"))
+        self.update()
+
+    def _viewScale(self):
+        """
+        Returns the zoom level of the view showing the image.
+        """
+
+        scene = self.scene()
+        views = scene.views() if scene else []
+        if not views:
+            return 1
+        return max(0.01, views[0].transform().m11())
+
+    def resizeEdgeAt(self, point):
+        """
+        Returns which edge or corner is under a point.
+
+        :param point: position in item coordinates
+        :returns: "t", "b", "l", "r", a corner ("tl", "tr", "bl", "br") or None
+        """
+
+        # Only a selected image shows its handles and can be resized
+        if self.locked() or not self.isSelected():
+            return None
+        rect = self.boundingRect()
+        # Leave the middle of a small image free so it can still be moved
+        margin = min(self.RESIZE_MARGIN / self._viewScale(), rect.width() / 4, rect.height() / 4)
+        horizontal = "l" if abs(point.x() - rect.left()) <= margin else "r" if abs(point.x() - rect.right()) <= margin else ""
+        vertical = "t" if abs(point.y() - rect.top()) <= margin else "b" if abs(point.y() - rect.bottom()) <= margin else ""
+        return vertical + horizontal or None
+
+    def hoverMoveEvent(self, event):
+
+        edge = self.resizeEdgeAt(event.pos())
+        if edge in ("tl", "br"):
+            self.setCursor(QtCore.Qt.CursorShape.SizeFDiagCursor)
+        elif edge in ("tr", "bl"):
+            self.setCursor(QtCore.Qt.CursorShape.SizeBDiagCursor)
+        elif edge in ("l", "r"):
+            self.setCursor(QtCore.Qt.CursorShape.SizeHorCursor)
+        elif edge in ("t", "b"):
+            self.setCursor(QtCore.Qt.CursorShape.SizeVerCursor)
+        else:
+            # Show the cursor of the current view mode again
+            self.unsetCursor()
+        super().hoverMoveEvent(event)
+
+    def hoverLeaveEvent(self, event):
+
+        self.unsetCursor()
+        super().hoverLeaveEvent(event)
+
+    def mousePressEvent(self, event):
+
+        if event.button() == QtCore.Qt.MouseButton.LeftButton:
+            self._resize_edge = self.resizeEdgeAt(event.pos())
+        if self._resize_edge:
+            self._resize_data = (QtCore.QRectF(self.boundingRect()), self.scenePos(), event.pos(),
+                                 self.sceneTransform().inverted()[0], self.transform(), self.sceneTransform())
+            self._resize_dimensions = None
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+
+        if self._resize_cancelled:
+            # Escape cancelled the resize: ignore the rest of this drag
+            event.accept()
+            return
+        if not self._resize_edge:
+            super().mouseMoveEvent(event)
+            return
+
+        rect, origin, press, inverse, original_transform, scene_transform = self._resize_data
+        edge = self._resize_edge
+        # Measured along the image's own axes, so rotation is handled
+        delta = inverse.map(event.scenePos()) - press
+        width = rect.width() + (-delta.x() if "l" in edge else delta.x() if "r" in edge else 0)
+        height = rect.height() + (-delta.y() if "t" in edge else delta.y() if "b" in edge else 0)
+        width = max(self.MIN_SIZE, min(self.MAX_SIZE, width))
+        height = max(self.MIN_SIZE, min(self.MAX_SIZE, height))
+        if self._keep_aspect_ratio:
+            if len(edge) == 2:
+                # Project the pointer onto the diagonal, so the size does not
+                # jump when the dominant axis changes
+                scale = (rect.width() * width + rect.height() * height) / (rect.width() ** 2 + rect.height() ** 2)
+            elif edge in ("t", "b"):
+                scale = height / rect.height()
+            else:
+                scale = width / rect.width()
+            smallest = max(self.MIN_SIZE / rect.width(), self.MIN_SIZE / rect.height())
+            largest = min(self.MAX_SIZE / rect.width(), self.MAX_SIZE / rect.height())
+            scale = max(smallest, min(largest, scale))
+            width, height = rect.width() * scale, rect.height() * scale
+        # Whole pixels, like the final item, so the opposite side does not drift
+        width = max(self.MIN_SIZE, min(self.MAX_SIZE, round(width)))
+        height = max(self.MIN_SIZE, min(self.MAX_SIZE, round(height)))
+
+        # Keep the opposite edge or corner where it is
+        shift = QtCore.QPointF(rect.width() - width if "l" in edge else 0,
+                               rect.height() - height if "t" in edge else 0)
+        movement = scene_transform.map(shift) - scene_transform.map(QtCore.QPointF())
+        # Preview with a transform; the SVG is only rebuilt once, on release
+        self.setTransform(QtGui.QTransform.fromScale(width / rect.width(), height / rect.height()) * original_transform)
+        self._resize_dimensions = (width, height)
+        self._setScenePosition(origin + movement)
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+
+        if self._resize_cancelled:
+            self._resize_cancelled = False
+            event.accept()
+            return
+        if not self._resize_edge:
+            super().mouseReleaseEvent(event)
+            return
+
+        position = self.scenePos()
+        self.setTransform(self._resize_data[4])
+        if self._resize_dimensions is not None:
+            self.setDimensions(*self._resize_dimensions)
+        self._setScenePosition(position)
+        resized = self._resize_dimensions is not None
+        self._resize_edge = None
+        self._resize_data = None
+        self._resize_dimensions = None
+        event.accept()
+        if resized:
+            self.updateDrawing()
+
+    def _cancelResize(self):
+        """
+        Goes back to the size and position from before the drag.
+        """
+
+        rect, origin, press, inverse, original_transform, scene_transform = self._resize_data
+        self.setTransform(original_transform)
+        self._setScenePosition(origin)
+        self._resize_edge = None
+        self._resize_data = None
+        self._resize_dimensions = None
+
+    def keyPressEvent(self, event):
+
+        if self._resize_edge and event.key() == QtCore.Qt.Key.Key_Escape:
+            self._cancelResize()
+            self._resize_cancelled = True
+            event.accept()
+            return
+        # Qt finds the Qt method first; the drawing keys are in DrawingItem
+        DrawingItem.keyPressEvent(self, event)
+
+    def itemChange(self, change, value):
+
+        if change == self.GraphicsItemChange.ItemSelectedHasChanged and not value:
+            # The handles are gone, so is the resize cursor
+            self.unsetCursor()
+        # Qt finds the Qt method first; snapping and saving are in DrawingItem
+        return DrawingItem.itemChange(self, change, value)
+
+    def sceneEvent(self, event):
+
+        if event.type() == QtCore.QEvent.Type.UngrabMouse:
+            if self._resize_edge:
+                # The mouse was taken away (e.g. by a dialog) before the release
+                self._cancelResize()
+            self._resize_cancelled = False
+        return super().sceneEvent(event)
+
+    @qslot
+    def updateDrawingCallback(self, result, error=False, **kwargs):
+
+        if self._resize_edge and not error:
+            # An older state from the server would move the image under the
+            # mouse; the new size and position are saved on release
+            return True
+        # The server returns the position it was given: snapping it to the
+        # grid again would move a resized image away from its other side
+        allowed = self._allow_snap_to_grid
+        self._allow_snap_to_grid = False
+        try:
+            return super().updateDrawingCallback(result, error=error, **kwargs)
+        finally:
+            self._allow_snap_to_grid = allowed
+
+    def _setScenePosition(self, position):
+        """
+        Moves the image without snapping it to the grid.
+
+        :param position: position in scene coordinates
+        """
+
+        parent = self.parentItem()
+        allowed = self._allow_snap_to_grid
+        self._allow_snap_to_grid = False
+        try:
+            self.setPos(parent.mapFromScene(position) if parent else position)
+        finally:
+            self._allow_snap_to_grid = allowed
