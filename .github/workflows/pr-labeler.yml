@@ -1,0 +1,51 @@
+name: Lint and Label PR
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  lint-and-label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const title = context.payload.pull_request.title
+            const allowedTypes = ['fix', 'feat', 'build', 'chore', 'ci', 'docs', 'style', 'refactor', 'perf', 'test', 'revert'];
+            
+            // Match: type(optional-scope)!: description
+            const match = title.match(/^([a-zA-Z]+)(?:\([^)]+\))?(!)?:\s.+/);
+
+            if (!match || !allowedTypes.includes(match[1].toLowerCase())) {
+              core.setFailed(
+                `PR title "${title}" must follow Conventional Commits (e.g., "feat: add login" or "fix(api): handle timeout"). Allowed types: ${allowedTypes.join(', ')}`
+              );
+              return;
+            }
+
+            const type = match[1].toLowerCase();
+            const isBreaking = Boolean(match[2]);
+            const labelsToAdd = [];
+
+            if (isBreaking) labelsToAdd.push('breaking-change');
+
+            const typeMap = {
+              feat: 'feature',
+              fix: 'bugfix',
+              docs: 'documentation',
+              perf: 'performance',
+              refactor: 'refactor'
+            };
+
+            labelsToAdd.push(typeMap[type] || 'chore');
+
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.pull_request.number,
+              labels: labelsToAdd
+            });
