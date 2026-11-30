@@ -1,6 +1,6 @@
 include README.md
 include LICENSE
-include CHANGELOG
+include CHANGELOG.md
 recursive-include gns3 *
 recursive-exclude * __pycache__
 recursive-exclude * *.py[co]
