@@ -3,7 +3,7 @@
     "configMode": "AUTO",
     "configExternalURL": "",
     "projectToken" : "",
-    "baseBranches": ["master", "2.2", "3.0"]
+    "baseBranches": ["3.1"]
   },
   "checkRunSettings": {
     "vulnerableCheckRunConclusionLevel": "failure"
