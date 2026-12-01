@@ -92,7 +92,7 @@ class UpdateManager(QtCore.QObject):
             url = 'https://pypi.org/pypi/gns3-gui/json'
             self._get(url, self._pypiReplySlot)
         else:
-            self._get('http://update.gns3.net', self._gns3UpdateReplySlot)
+            self._get('https://update.gns3.net', self._gns3UpdateReplySlot)
 
     @qslot
     def _gns3UpdateReplySlot(self):
@@ -118,7 +118,7 @@ class UpdateManager(QtCore.QObject):
                                                    QtWidgets.QMessageBox.StandardButton.Yes,
                                                    QtWidgets.QMessageBox.StandardButton.No)
             if reply == QtWidgets.QMessageBox.StandardButton.Yes:
-                QtGui.QDesktopServices.openUrl(QtCore.QUrl("http://www.gns3.com/software"))
+                QtGui.QDesktopServices.openUrl(QtCore.QUrl("https://www.gns3.com/software"))
         elif not self._silent:
             QtWidgets.QMessageBox.information(self._parent, "Check For Update", "GNS3 is up-to-date!")
 
@@ -149,7 +149,7 @@ class UpdateManager(QtCore.QObject):
                 except OSError as e:
                     QtWidgets.QMessageBox.critical(self._parent, "Check For Update", "Cannot download update: {}".format(e))
         else:
-            self._get('http://update.gns3.net', self._gns3UpdateReplySlot)
+            self._get('https://update.gns3.net', self._gns3UpdateReplySlot)
 
     def _getLastMinorVersionFromPyPiReply(self, body):
         """
