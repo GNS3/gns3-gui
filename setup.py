@@ -19,9 +19,9 @@ import sys
 from setuptools import setup, find_packages
 from setuptools.command.test import test as TestCommand
 
-# we only support Python 3 version >= 3.9
-if len(sys.argv) >= 2 and sys.argv[1] == "install" and sys.version_info < (3, 9):
-    raise SystemExit("Python 3.9 or higher is required")
+# we only support Python 3 version >= 3.10
+if len(sys.argv) >= 2 and sys.argv[1] == "install" and sys.version_info < (3, 10):
+    raise SystemExit("Python 3.10 or higher is required")
 
 
 class PyTest(TestCommand):
@@ -93,12 +93,12 @@ setup(
         "Operating System :: Microsoft :: Windows",
         "Programming Language :: Python",
         "Programming Language :: Python :: 3 :: Only",
-        "Programming Language :: Python :: 3.9",
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
         "Programming Language :: Python :: Implementation :: CPython",
     ],
 )
