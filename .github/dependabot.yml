@@ -1,0 +1,11 @@
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    target-branch: "3.1"
+    commit-message:
+      prefix: "chore"
+      prefix-development: "chore"
+      include: "scope"
