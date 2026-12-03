@@ -21,8 +21,9 @@ Dialog to change node symbols.
 
 import os
 import pathlib
+import xml.etree.ElementTree as ET
 
-from ..qt import QtCore, QtGui, QtWidgets, qpartial, sip_is_deleted
+from ..qt import QtCore, QtGui, QtWidgets, qpartial
 from ..qt.qimage_svg_renderer import QImageSvgRenderer
 from ..ui.symbol_selection_dialog_ui import Ui_SymbolSelectionDialog
 from ..controller import Controller
@@ -79,27 +80,29 @@ class SymbolSelectionDialog(QtWidgets.QDialog, Ui_SymbolSelectionDialog):
         for symbol in result:
             symbol = Symbol(**symbol)
             theme = symbol.theme()
-            if theme not in self._parents:
-                parent = QtWidgets.QTreeWidgetItem(self.uiSymbolTreeWidget)
-                parent.setText(0, theme)
-                font = parent.font(0)
-                font.setBold(True)
-                parent.setFont(0, font)
-                parent.setFlags(parent.flags() & ~QtCore.Qt.ItemFlag.ItemIsSelectable)
-                self._parents[theme] = parent
-            else:
-                parent = self._parents[theme]
 
-            name = os.path.splitext(symbol.filename())[0]
-            item = QtWidgets.QTreeWidgetItem(parent)
-            item.setData(0, QtCore.Qt.ItemDataRole.UserRole, symbol)
-            item.setToolTip(0, symbol.id())
-            self._symbol_items.append(item)
-            item.setText(0, name)
-
-            def render(item, path):
-                if sip_is_deleted(item):
+            def render(symbol, theme, path):
+                if not self._isImage(path):
                     return
+
+                if theme not in self._parents:
+                    parent = QtWidgets.QTreeWidgetItem(self.uiSymbolTreeWidget)
+                    parent.setText(0, theme)
+                    font = parent.font(0)
+                    font.setBold(True)
+                    parent.setFont(0, font)
+                    parent.setFlags(parent.flags() & ~QtCore.Qt.ItemFlag.ItemIsSelectable)
+                    self._parents[theme] = parent
+                else:
+                    parent = self._parents[theme]
+
+                name = os.path.splitext(symbol.filename())[0]
+                item = QtWidgets.QTreeWidgetItem(parent)
+                item.setData(0, QtCore.Qt.ItemDataRole.UserRole, symbol)
+                item.setToolTip(0, symbol.id())
+                self._symbol_items.append(item)
+                item.setText(0, name)
+
                 svg_renderer = QImageSvgRenderer(path)
                 image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_ARGB32)
                 # Set the ARGB to 0 to prevent rendering artifacts
@@ -107,12 +110,26 @@ class SymbolSelectionDialog(QtWidgets.QDialog, Ui_SymbolSelectionDialog):
                 svg_renderer.render(QtGui.QPainter(image))
                 icon = QtGui.QIcon(QtGui.QPixmap.fromImage(image))
                 item.setIcon(0, icon)
+                parent.sortChildren(0, QtCore.Qt.SortOrder.AscendingOrder)
 
-            Controller.instance().getStatic(symbol.url(), qpartial(render, item))
+            Controller.instance().getStatic(symbol.url(), qpartial(render, symbol, theme))
 
-        for parent in self._parents.values():
-            parent.sortChildren(0, QtCore.Qt.SortOrder.AscendingOrder)
         self.adjustSize()
+
+    @staticmethod
+    def _isImage(path):
+        if not path or not os.path.isfile(path):
+            return False
+
+        if os.path.splitext(path)[1].lower() == ".svg":
+            try:
+                root = ET.parse(path).getroot()
+                return root.tag.rsplit("}", 1)[-1].lower() == "svg"
+            except (ET.ParseError, OSError):
+                return False
+
+        image_reader = QtGui.QImageReader(path)
+        return image_reader.canRead()
 
     def _searchTextChangedSlot(self, text):
         self._filter()
@@ -211,6 +228,4 @@ class SymbolSelectionDialog(QtWidgets.QDialog, Ui_SymbolSelectionDialog):
         if result and self._items and not self._applyPreferencesSlot():
             result = 0
         super().done(result)
-
-
 
