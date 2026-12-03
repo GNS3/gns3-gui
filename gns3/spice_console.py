@@ -24,7 +24,7 @@ import os
 import shlex
 import subprocess
 
-from .controller import Controller
+from .console_command import format_console_command
 
 import logging
 log = logging.getLogger(__name__)
@@ -43,31 +43,14 @@ def spiceConsole(node, port, command):
         log.error("SPICE client is not configured")
         return
 
-    name = node.name()
     host = node.consoleHost()
 
     # ipv6 support
     if ":" in host:
         host = "[{}]".format(host)
 
-    # replace the place-holders by the actual values
-    command = command.replace("%h", host)
-    command = command.replace("%p", str(port))
-    command = command.replace("%d", name.replace('"', '\\"'))
-    command = command.replace("%P", node.project().name().replace('"', '\\"'))
-    command = command.replace("%i", node.project().id())
-    command = command.replace("%n", str(node.id()))
-    command = command.replace("%c", Controller.instance().httpClient().fullUrl())
-
-    command = command.replace("{host}", host)
-    command = command.replace("{port}", str(port))
-    command = command.replace("{name}", name.replace('"', '\\"'))
-    command = command.replace("{project}", node.project().name())
-    command = command.replace("{project_id}", node.project().id())
-    command = command.replace("{node_id}", str(node.id()))
-    command = command.replace("{url}", Controller.instance().httpClient().fullUrl())
-
     try:
+        command = format_console_command(command, node, port, host=host)
         log.debug('starting SPICE program "{}"'.format(command))
         if sys.platform.startswith("win"):
             # use the string on Windows

@@ -29,7 +29,7 @@ import psutil
 import shutil
 
 from .main_window import MainWindow
-from .controller import Controller
+from .console_command import format_console_command
 
 import logging
 log = logging.getLogger(__name__)
@@ -119,22 +119,11 @@ class ConsoleThread(QtCore.QThread):
         host = self._host
         port = self._port
 
-        # replace the place-holders by the actual values
-        command = self._command.replace("%h", host)
-        command = command.replace("%p", str(port))
-        command = command.replace("%d", self._name.replace('"', '\\"'))
-        command = command.replace("%P", self._node.project().name().replace('"', '\\"'))
-        command = command.replace("%i", self._node.project().id())
-        command = command.replace("%n", str(self._node.id()))
-        command = command.replace("%c", Controller.instance().httpClient().fullUrl())
-
-        command = command.replace("{host}", host)
-        command = command.replace("{port}", str(port))
-        command = command.replace("{name}", self._name.replace('"', '\\"'))
-        command = command.replace("{project}", self._node.project().name().replace('"', '\\"'))
-        command = command.replace("{project_id}", self._node.project().id())
-        command = command.replace("{node_id}", str(self._node.id()))
-        command = command.replace("{url}", Controller.instance().httpClient().fullUrl())
+        try:
+            command = format_console_command(self._command, self._node, port, host=host)
+        except ValueError as e:
+            self.consoleError.emit("Could not start Telnet console: {}".format(e))
+            return
 
         # If the console use an apple script we lock to avoid multiple console
         # to interact at the same time
