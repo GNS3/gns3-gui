@@ -15,7 +15,7 @@
     "docker_properties": {
       "type": "object",
       "title": "Docker template properties",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "name": {
           "type": "string",
@@ -92,7 +92,7 @@
     "iou_properties": {
       "type": "object",
       "title": "IOU template properties",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "name": {
           "type": "string",
@@ -177,7 +177,7 @@
     "dynamips_properties": {
       "type": "object",
       "title": "Dynamips template properties",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "name": {
           "type": "string",
@@ -322,7 +322,7 @@
     "qemu_properties": {
       "type": "object",
       "title": "Qemu template properties",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "name": {
           "type": "string",
