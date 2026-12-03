@@ -84,6 +84,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self._settings = {}
 
         self.setupUi(self)
+        self._setupNavigationActions()
         self.setUnifiedTitleAndToolBarOnMac(True)
 
         # This widgets will be disabled when you have no project loaded
@@ -1173,6 +1174,33 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
     def resizeEvent(self, event):
         self._notif_dialog.resize()
         super().resizeEvent(event)
+
+    def _setupNavigationActions(self):
+        """Hand and Selection decide what a left drag on empty canvas does.
+
+        Their icons come from the GUI style (see Style), like the other toolbar actions.
+        """
+        self._navigation_actions = QtGui.QActionGroup(self)
+        self._navigation_actions.setExclusive(True)
+        for mode, title, help_text in (
+            ("hand", "Hand", "Hand: drag empty canvas with the left mouse button to pan; right-drag selects"),
+            ("selection", "Selection", "Selection: drag empty canvas with the left mouse button to select"),
+        ):
+            action = QtGui.QAction(title, self)
+            action.setObjectName("ui" + title + "Action")
+            action.setCheckable(True)
+            action.setToolTip(help_text)
+            action.setStatusTip(help_text)
+            self._navigation_actions.addAction(action)
+            self.uiAnnotationToolBar.addAction(action)
+            button = self.uiAnnotationToolBar.widgetForAction(action)
+            button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+            button.setStatusTip(help_text)
+            action.triggered.connect(lambda checked=False, mode=mode: self.uiGraphicsView.setNavigationMode(mode))
+            self.uiGraphicsView.navigationModeChanged.connect(
+                lambda current, mode=mode, action=action: action.setChecked(current == mode))
+            setattr(self, action.objectName(), action)
+        self.uiGraphicsView.setNavigationMode("hand")
 
     def keyPressEvent(self, event):
         """
