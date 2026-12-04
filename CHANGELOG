@@ -1,5 +1,15 @@
 # Change Log
 
+## 2.2.62 04/12/2026
+
+* fix: allow additional template properties in appliance version 8 schema (#3875)
+* fix: CWE-78 OS Command Injection via Crafted Node Name in Console Command
+* fix: refactor symbol rendering logic and add SVG validation (#3877)
+* fix: CWE-319 update URLs to use HTTPS for improved security (#3873)
+* feat: zoom towards the mouse cursor with Ctrl+wheel
+* fix: remove deleted project from recent projects immediately
+* fix vmrun detection for native 64-bit VMware Workstation (26H1+)
+
 ## 2.2.61 30/07/2026
 
 * No changes
