@@ -85,9 +85,9 @@ class CrashReport:
 
             self._add_qt_information(tags)
 
-            with sentry_sdk.configure_scope() as scope:
-                for key, value in tags.items():
-                    scope.set_tag(key, value)
+            scope = sentry_sdk.get_isolation_scope()
+            for key, value in tags.items():
+                scope.set_tag(key, value)
 
             extra_context = {
                 "python:version": "{}.{}.{}".format(sys.version_info[0],
@@ -113,9 +113,9 @@ class CrashReport:
                 extra_context["compute{}:platform".format(index)] = compute.capabilities().get("platform")
                 extra_context["compute{}:version".format(index)] = compute.capabilities().get("version")
 
-            with sentry_sdk.configure_scope() as scope:
-                for key, value in extra_context.items():
-                    scope.set_extra(key, value)
+            for key, value in extra_context.items():
+                scope.set_extra(key, value)
+
 
     def captureException(self, exception, value, tb):
 
