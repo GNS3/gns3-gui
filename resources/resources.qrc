@@ -71,6 +71,10 @@
         <file>icons/rectangle-hover.svg</file>
         <file>icons/ellipse.svg</file>
         <file>icons/ellipse-hover.svg</file>
+        <file>icons/hand.svg</file>
+        <file>icons/hand-hover.svg</file>
+        <file>icons/pointer.svg</file>
+        <file>icons/pointer-hover.svg</file>
         <file>icons/snapshot.svg</file>
         <file>icons/plus.svg</file>
         <file>icons/minus.svg</file>
@@ -129,6 +133,10 @@
         <file>classic_icons/aux-console-hover.svg</file>
         <file>classic_icons/ellipse.svg</file>
         <file>classic_icons/ellipse-hover.svg</file>
+        <file>classic_icons/hand.svg</file>
+        <file>classic_icons/hand-hover.svg</file>
+        <file>classic_icons/pointer.svg</file>
+        <file>classic_icons/pointer-hover.svg</file>
         <file>classic_icons/firewall.svg</file>
         <file>classic_icons/firewall-hover.svg</file>
         <file>classic_icons/image.svg</file>
@@ -240,6 +248,10 @@
         <file>charcoal_icons/aux-console-hover.svg</file>
         <file>charcoal_icons/ellipse.svg</file>
         <file>charcoal_icons/ellipse-hover.svg</file>
+        <file>charcoal_icons/hand.svg</file>
+        <file>charcoal_icons/hand-hover.svg</file>
+        <file>charcoal_icons/pointer.svg</file>
+        <file>charcoal_icons/pointer-hover.svg</file>
         <file>charcoal_icons/firewall.svg</file>
         <file>charcoal_icons/firewall-hover.svg</file>
         <file>charcoal_icons/image.svg</file>
