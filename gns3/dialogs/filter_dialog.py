@@ -80,7 +80,7 @@ class FilterDialog(QtWidgets.QDialog, Ui_FilterDialog):
 
             nb_spin = 0
 
-            for param in filter["parameters"]:
+            for param_index, param in enumerate(filter["parameters"]):
                 label = QtWidgets.QLabel()
                 label.setText(param["name"] + ":")
                 gridLayout.addWidget(label, line, 0, 1, 1)
@@ -88,8 +88,8 @@ class FilterDialog(QtWidgets.QDialog, Ui_FilterDialog):
                 if param["type"] == "int":
                     spinBox = QtWidgets.QSpinBox()
                     filter["spinBoxes"].append(spinBox)
-                    spinBox.setMinimum(param["minimum"])
-                    spinBox.setMaximum(param["maximum"])
+                    spinBox.setMinimum(min(param["minimum"], 0))
+                    spinBox.setMaximum(min(param["maximum"], 2 ** 31 - 1))
 
                     sizePolicy = QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
                     sizePolicy.setHorizontalStretch(0)
@@ -108,7 +108,7 @@ class FilterDialog(QtWidgets.QDialog, Ui_FilterDialog):
                     unit = QtWidgets.QLabel()
                     unit.setText(param["unit"])
                     gridLayout.addWidget(unit, line, 2, 1, 1)
-                elif param["type"] == "text":
+                elif param["type"] in ("text", "str"):
                     textEdit = QtWidgets.QTextEdit()
                     textEdit.setAcceptRichText(False)
                     filter["textEdits"].append(textEdit)
@@ -118,7 +118,7 @@ class FilterDialog(QtWidgets.QDialog, Ui_FilterDialog):
                     textEdit.setMinimumWidth(300)
                     textEdit.setSizePolicy(sizePolicy)
                     try:
-                        text = self._link.filters()[filter["type"]][0]
+                        text = str(self._link.filters()[filter["type"]][param_index])
                         textEdit.setPlainText(text)
                         if text:
                             self._tabWidget.setTabIcon(i, QtGui.QIcon(':/icons/led_green.svg'))
