@@ -27,6 +27,7 @@ from gns3.utils.get_resource import get_resource
 import logging
 log = logging.getLogger(__name__)
 
+MAX_REGISTRY_VERSION = 9
 
 class ApplianceError(Exception):
     pass
@@ -64,18 +65,21 @@ class Appliance(collections.abc.Mapping):
             raise ApplianceError("Invalid appliance configuration please report the issue on https://github.com/GNS3/gns3-registry/issues")
 
         self._registry_version = self._appliance["registry_version"]
-        if self._registry_version > 8:
-            # we only support registry version 8 and below
+        if self._registry_version > MAX_REGISTRY_VERSION:
+            # we only support registry version 9 and below
             raise ApplianceError("Registry version {} is not supported in this version of GNS3".format(self._registry_version))
 
-        if self._registry_version == 8:
-            # registry version 8 has a different schema with support for multiple settings sets
-            appliance_file = "appliance_v8.json"
+        if self._registry_version > 8:
+            # registry version 8 and 9 have a different schema with support for multiple settings sets
+            appliance_file = f"appliance_v{self._registry_version}.json"
         else:
             appliance_file = "appliance.json"
 
-        with open(get_resource("schemas/{}".format(appliance_file))) as f:
-            schema = json.load(f)
+        try:
+            with open(get_resource("schemas/{}".format(appliance_file))) as f:
+                schema = json.load(f)
+        except (OSError, ValueError) as e:
+            raise ApplianceError("Could not read schema {}: {}".format(appliance_file, str(e)))
         v = jsonschema.Draft4Validator(schema)
         try:
             v.validate(self._appliance)
