@@ -625,3 +625,11 @@ def test_style_editor_buttons_use_the_whole_width(canvas, kind):
     left, right = sorted((ok.geometry(), cancel.geometry()), key=lambda geometry: geometry.left())
     assert left.left() == 0 and right.right() == dialog.uiButtonBox.rect().right()
     dialog.close()
+
+
+@pytest.mark.parametrize("kind", ["rect", "ellipse"])
+def test_default_border_is_thin(canvas, kind):
+    draw(canvas, kind)
+    item, = drawings(canvas)
+    assert item.pen().width() == 1
+    assert TOOLS[kind][1](svg=item.toSvg()).pen().width() == 1
