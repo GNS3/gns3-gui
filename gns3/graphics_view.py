@@ -63,6 +63,7 @@ from .items.rectangle_item import RectangleItem
 from .items.line_item import LineItem
 from .items.ellipse_item import EllipseItem
 from .items.image_item import ImageItem
+from .items.resizable_item import ResizableItem
 from .items.logo_item import  LogoItem
 
 log = logging.getLogger(__name__)
@@ -95,6 +96,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
         self._adding_rectangle = False
         self._adding_ellipse = False
         self._adding_line = False
+        self._drawing_origin = None
+        self._drawing_preview = None
         self._newlink = None
         self._navigation_mode = "hand"
         self._selection_origin = None
@@ -211,6 +214,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         # reset the lock button
         self._main_window.uiLockAllAction.setChecked(False)
 
+        self._cancelDrawing()
         # clear all objects on the scene
         self.scene().clear()
 
@@ -255,6 +259,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         """
 
         if enabled:
+            self._cancelAddingItem()
             self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
         else:
             if self._newlink and self._newlink in self.scene().items():
@@ -263,6 +268,34 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._restoreNavigationCursor()
         self._adding_link = enabled
 
+    def _cancelAddingItem(self):
+        """
+        Stops adding an item, only one type of item can be added at a time.
+        """
+
+        if self._adding_link:
+            self._main_window.uiAddLinkAction.trigger()
+        self._adding_note = False
+        self._main_window.uiAddNoteAction.setChecked(False)
+        self._cancelDrawing()
+
+    def _cancelDrawing(self):
+        """
+        Stops drawing a rectangle, an ellipse or a line.
+        """
+
+        if self._drawing_preview is not None:
+            self.scene().removeItem(self._drawing_preview)
+        self._drawing_preview = None
+        self._drawing_origin = None
+        self._adding_rectangle = False
+        self._adding_ellipse = False
+        self._adding_line = False
+        self._main_window.uiDrawRectangleAction.setChecked(False)
+        self._main_window.uiDrawEllipseAction.setChecked(False)
+        self._main_window.uiDrawLineAction.setChecked(False)
+        self._restoreNavigationCursor()
+
     def addNote(self, state):
         """
         Adds a note.
@@ -270,12 +303,11 @@ class GraphicsView(QtWidgets.QGraphicsView):
         :param state: boolean
         """
 
+        self._cancelAddingItem()
         if state:
             self._adding_note = True
+            self._main_window.uiAddNoteAction.setChecked(True)
             self.setCursor(QtCore.Qt.CursorShape.IBeamCursor)
-        else:
-            self._adding_note = False
-            self._restoreNavigationCursor()
 
     def addRectangle(self, state):
         """
@@ -284,12 +316,12 @@ class GraphicsView(QtWidgets.QGraphicsView):
         :param state: boolean
         """
 
+        self._cancelAddingItem()
         if state:
             self._adding_rectangle = True
-            self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        else:
-            self._adding_rectangle = False
-            self._restoreNavigationCursor()
+            self._main_window.uiDrawRectangleAction.setChecked(True)
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+            self.setFocus()  # to receive the escape key
 
     def addEllipse(self, state):
         """
@@ -298,12 +330,12 @@ class GraphicsView(QtWidgets.QGraphicsView):
         :param state: boolean
         """
 
+        self._cancelAddingItem()
         if state:
             self._adding_ellipse = True
-            self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        else:
-            self._adding_ellipse = False
-            self._restoreNavigationCursor()
+            self._main_window.uiDrawEllipseAction.setChecked(True)
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+            self.setFocus()  # to receive the escape key
 
     def addLine(self, state):
         """
@@ -312,12 +344,12 @@ class GraphicsView(QtWidgets.QGraphicsView):
         :param state: boolean
         """
 
+        self._cancelAddingItem()
         if state:
             self._adding_line = True
-            self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        else:
-            self._adding_line = False
-            self._restoreNavigationCursor()
+            self._main_window.uiDrawLineAction.setChecked(True)
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+            self.setFocus()  # to receive the escape key
 
     def addImage(self, image_path):
         """
@@ -507,6 +539,10 @@ class GraphicsView(QtWidgets.QGraphicsView):
         return self._navigation_mode
 
     def _restoreNavigationCursor(self):
+        if self._isDrawing():
+            # the view was moved while drawing
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+            return
         self.setCursor(QtCore.Qt.CursorShape.OpenHandCursor if self._navigation_mode == "hand"
                        else QtCore.Qt.CursorShape.ArrowCursor)
 
@@ -548,6 +584,101 @@ class GraphicsView(QtWidgets.QGraphicsView):
         self._selection_previous = []
         self._selection_before_press = []
 
+    def _isDrawing(self):
+        """
+        Returns either the user is drawing a rectangle, an ellipse or a line.
+        """
+
+        return self._adding_rectangle or self._adding_ellipse or self._adding_line
+
+    def _drawingPoint(self, position):
+        """
+        Returns the scene point to use for a mouse position when drawing:
+        on the grid if it is used, or on whole pixels like the saved drawings.
+
+        :param position: position in the view
+        """
+
+        point = self.mapToScene(position)
+        size = self._drawing_grid_size if self._main_window.uiSnapToGridAction.isChecked() else 1
+        return QtCore.QPointF(size * round(point.x() / size), size * round(point.y() / size))
+
+    def _startDrawing(self, position):
+        """
+        Starts to draw a rectangle, an ellipse or a line.
+
+        :param position: position in the view
+        """
+
+        if self._adding_rectangle:
+            self._drawing_preview = QtWidgets.QGraphicsRectItem()
+        elif self._adding_ellipse:
+            self._drawing_preview = QtWidgets.QGraphicsEllipseItem()
+        else:
+            self._drawing_preview = QtWidgets.QGraphicsLineItem()
+        # color from the current style, with the same width at any zoom level
+        pen = QtGui.QPen(self.palette().color(QtGui.QPalette.ColorRole.Highlight), 2)
+        pen.setCosmetic(True)
+        self._drawing_preview.setPen(pen)
+        self._drawing_preview.setZValue(1000000)  # above all the items
+        self._drawing_origin = self.mapToScene(position), self._drawingPoint(position)
+        self._updateDrawing(position)
+        self.scene().addItem(self._drawing_preview)
+
+    def _updateDrawing(self, position):
+        """
+        Draws up to the mouse position.
+
+        :param position: position in the view
+        """
+
+        line = QtCore.QLineF(self._drawing_origin[1], self._drawingPoint(position))
+        if self._adding_line:
+            self._drawing_preview.setLine(line)
+        else:
+            self._drawing_preview.setRect(QtCore.QRectF(line.p1(), line.p2()).normalized())
+
+    def _finishDrawing(self, position):
+        """
+        Creates the rectangle, ellipse or line once its style has been chosen.
+
+        :param position: position in the view
+        """
+
+        start, origin = self._drawing_origin
+        end = self._drawingPoint(position)
+        if (position - self.mapFromScene(start)).manhattanLength() < QtWidgets.QApplication.startDragDistance():
+            return  # this was a click, the next one is the other end
+        if self._adding_line:
+            if origin == end:
+                return
+            drawing_type = "line"
+        else:
+            rect = QtCore.QRectF(origin, end).normalized()
+            if rect.isEmpty():
+                return
+            drawing_type = "rect" if self._adding_rectangle else "ellipse"
+        self._cancelDrawing()
+
+        if drawing_type == "line":
+            item = self.createDrawingItem(drawing_type, origin.x(), origin.y(), 1, create=False)
+            item.setLine(QtCore.QLineF(QtCore.QPointF(), end - origin))
+        else:
+            item = self.createDrawingItem(drawing_type, rect.x(), rect.y(), 1, create=False)
+            item.setWidthAndHeight(rect.width(), rect.height())
+        accepted = self._editStyle([item])
+        if sip.isdeleted(item):
+            return
+        if accepted:
+            item.create()
+            # show the resize handles
+            self.scene().clearSelection()
+            item.setSelected(True)
+            self.toggleUiDeviceMenu()
+        else:
+            self._topology.removeDrawing(item)
+            self.scene().removeItem(item)
+
     def mousePressEvent(self, event):
         """
         Handles all mouse press events.
@@ -579,6 +710,11 @@ class GraphicsView(QtWidgets.QGraphicsView):
             event.accept()
             return
 
+        if self._isDrawing() and event.button() == QtCore.Qt.MouseButton.RightButton:
+            self._cancelDrawing()
+            event.accept()
+            return
+
         is_not_link = True
         is_not_logo = True
 
@@ -597,11 +733,13 @@ class GraphicsView(QtWidgets.QGraphicsView):
                 if isinstance(it, LinkItem):
                     it.setHovered(False)
 
-        # SHIFT keeps the aspect ratio when an image is resized, so it does not drag the view from there
-        resizing_image = (not adding_item and isinstance(item, ImageItem) and
-                          item.resizeEdgeAt(item.mapFromScene(self.mapToScene(event.position().toPoint()))) is not None)
+        # SHIFT does not drag the view and CTRL does not change the selection from where a drawing is resized or rotated
+        resize_edge = None
+        if not adding_item and isinstance(item, (ResizableItem, LineItem)):
+            resize_edge = item.resizeEdgeAt(item.mapFromScene(self.mapToScene(event.position().toPoint())))
+        rotating_item = isinstance(item, ResizableItem) and item.isRotating(resize_edge, event.modifiers())
 
-        if (event.buttons() == QtCore.Qt.MouseButton.LeftButton and event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier and not resizing_image) or event.buttons() == QtCore.Qt.MouseButton.MiddleButton:
+        if (event.buttons() == QtCore.Qt.MouseButton.LeftButton and event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier and resize_edge is None) or event.buttons() == QtCore.Qt.MouseButton.MiddleButton:
             # checks to see if either the middle mouse is pressed
             # or a combination of left mouse button and SHIT key are pressed to start dragging the view
             self._last_mouse_position = self.mapFromGlobal(event.globalPosition())
@@ -609,7 +747,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self.setCursor(QtCore.Qt.CursorShape.ClosedHandCursor)
             return
 
-        if is_not_link and item and event.modifiers() == QtCore.Qt.KeyboardModifier.ControlModifier and event.button() == QtCore.Qt.MouseButton.LeftButton and item and not self._adding_link:
+        if is_not_link and item and event.modifiers() == QtCore.Qt.KeyboardModifier.ControlModifier and event.button() == QtCore.Qt.MouseButton.LeftButton and item and not self._adding_link and not rotating_item:
             # manual selection using CTRL
             if item.isSelected():
                 item.setSelected(False)
@@ -635,24 +773,9 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._main_window.uiAddNoteAction.setChecked(False)
             self._restoreNavigationCursor()
             self._adding_note = False
-        elif event.button() == QtCore.Qt.MouseButton.LeftButton and self._adding_rectangle:
-            pos = self.mapToScene(event.position().toPoint())
-            self.createDrawingItem("rect", int(pos.x()), int(pos.y()), 1)
-            self._main_window.uiDrawRectangleAction.setChecked(False)
-            self._restoreNavigationCursor()
-            self._adding_rectangle = False
-        elif event.button() == QtCore.Qt.MouseButton.LeftButton and self._adding_ellipse:
-            pos = self.mapToScene(event.position().toPoint())
-            self.createDrawingItem("ellipse", int(pos.x()), int(pos.y()), 1)
-            self._main_window.uiDrawEllipseAction.setChecked(False)
-            self._restoreNavigationCursor()
-            self._adding_ellipse = False
-        elif event.button() == QtCore.Qt.MouseButton.LeftButton and self._adding_line:
-            pos = self.mapToScene(event.position().toPoint())
-            self.createDrawingItem("line", int(pos.x()), int(pos.y()), 1)
-            self._main_window.uiDrawLineAction.setChecked(False)
-            self._restoreNavigationCursor()
-            self._adding_line = False
+        elif event.button() == QtCore.Qt.MouseButton.LeftButton and self._isDrawing():
+            if self._drawing_preview is None:
+                self._startDrawing(event.position().toPoint())
         else:
             super().mousePressEvent(event)
 
@@ -743,6 +866,12 @@ class GraphicsView(QtWidgets.QGraphicsView):
             event.accept()
             return
 
+        if self._drawing_preview is not None:
+            if event.button() == QtCore.Qt.MouseButton.LeftButton:
+                self._finishDrawing(event.position().toPoint())
+            event.accept()
+            return
+
         for item in self.scene().selectedItems():
             if isinstance(item, NodeItem):
                 item.mouseRelease()
@@ -821,8 +950,14 @@ class GraphicsView(QtWidgets.QGraphicsView):
         :param event: QKeyEvent
         """
 
+        if event.key() == QtCore.Qt.Key.Key_Control:
+            self._updateResizeCursor(event.modifiers() | QtCore.Qt.KeyboardModifier.ControlModifier)
         if event.key() == QtCore.Qt.Key.Key_Escape and self._selection_origin is not None:
             self._endSelectionRectangle(restore=True)
+            event.accept()
+            return
+        if event.key() == QtCore.Qt.Key.Key_Escape and self._isDrawing():
+            self._cancelDrawing()
             event.accept()
             return
         if event.key() == QtCore.Qt.Key.Key_Delete:
@@ -833,6 +968,29 @@ class GraphicsView(QtWidgets.QGraphicsView):
                     return
             self.deleteActionSlot()
         super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event):
+        """
+        Handles all key release events for this view.
+
+        :param event: QKeyEvent
+        """
+
+        if event.key() == QtCore.Qt.Key.Key_Control:
+            self._updateResizeCursor(event.modifiers() & ~QtCore.Qt.KeyboardModifier.ControlModifier)
+        super().keyReleaseEvent(event)
+
+    def _updateResizeCursor(self, modifiers):
+        """
+        CTRL changes what the resize handle under the mouse does.
+
+        :param modifiers: keyboard modifiers
+        """
+
+        position = self.viewport().mapFromGlobal(QtGui.QCursor.pos())
+        item = self.scene().mouseGrabberItem() or self.itemAt(position)
+        if isinstance(item, ResizableItem) and not self._isDrawing():
+            item.updateResizeCursor(item.mapFromScene(self.mapToScene(position)), modifiers)
 
     def mouseMoveEvent(self, event):
         """
@@ -862,6 +1020,10 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._last_mouse_position = mapped_global_pos
             event.accept()
             return
+        if self._drawing_preview is not None:
+            self._updateDrawing(event.position().toPoint())
+            event.accept()
+            return
         if self._adding_link and self._newlink and self._newlink in self.scene().items():
             # update the mouse position when the user is adding a link.
             self._newlink.setMousePoint(self.mapToScene(event.position().toPoint()))
@@ -886,6 +1048,11 @@ class GraphicsView(QtWidgets.QGraphicsView):
         :param event: QMouseEvent instance
         """
 
+        if self._isDrawing():
+            # the second click can be fast
+            self.mousePressEvent(event)
+            return
+
         item = self.itemAt(event.position().toPoint())
 
         if not self._adding_link:
@@ -903,6 +1070,9 @@ class GraphicsView(QtWidgets.QGraphicsView):
                 if item.parentItem().node().initialized():
                     item.parentItem().setSelected(True)
                     self.changeHostnameActionSlot()
+                return
+            elif isinstance(item, LineItem) and not item.locked():
+                self._editStyle([item])
                 return
         super().mouseDoubleClickEvent(event)
 
@@ -1695,9 +1865,26 @@ class GraphicsView(QtWidgets.QGraphicsView):
             if isinstance(item, ShapeItem) or isinstance(item, LineItem):
                 items.append(item)
         if items:
-            style_dialog = StyleEditorDialog(self._main_window, items)
-            style_dialog.show()
-            style_dialog.exec()
+            self._editStyle(items)
+
+    def _editStyle(self, items):
+        """
+        Opens the style editor.
+
+        :param items: list of ShapeItem and LineItem instances
+        :returns: boolean (accepted or rejected)
+        """
+
+        style_dialog = StyleEditorDialog(self, items)
+        # on the other side of the view, the changes are shown on the items
+        position = QtCore.QPoint(10, 10)
+        if self.mapFromScene(items[0].sceneBoundingRect().center()).x() < self.viewport().width() / 2:
+            position.setX(max(10, self.viewport().width() - style_dialog.width() - 10))
+        style_dialog.move(self.viewport().mapToGlobal(position))
+        style_dialog.show()
+        accepted = bool(style_dialog.exec())
+        style_dialog.deleteLater()
+        return accepted
 
     def textEditActionSlot(self):
         """
@@ -1896,7 +2083,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         if self._main_window and not sip.isdeleted(self._main_window):
             QtWidgets.QMessageBox.critical(self._main_window, name, message.strip())
 
-    def createDrawingItem(self, type, x, y, z, locked=False, rotation=0, svg=None, drawing_id=None):
+    def createDrawingItem(self, type, x, y, z, locked=False, rotation=0, svg=None, drawing_id=None, create=True):
 
         if type == "ellipse":
             item = EllipseItem(pos=QtCore.QPointF(x, y), z=z, locked=locked, rotation=rotation, project=self._topology.project(), drawing_id=drawing_id, svg=svg)
@@ -1909,7 +2096,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         elif type == "text":
             item = TextItem(pos=QtCore.QPointF(x, y), z=z, rotation=rotation, locked=locked, project=self._topology.project(), drawing_id=drawing_id, svg=svg)
 
-        if drawing_id is None:
+        if drawing_id is None and create:
             item.create()
 
         self.scene().addItem(item)
@@ -1948,6 +2135,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
         # A context menu or dialog steals focus: drop any unfinished gesture.
         if self._selection_origin is not None:
             self._endSelectionRectangle(restore=True)
+        if self._drawing_preview is not None:
+            self._cancelDrawing()
         if self._dragging:
             self._dragging = False
             self._pan_origin = None

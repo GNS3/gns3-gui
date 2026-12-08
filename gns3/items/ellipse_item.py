@@ -22,7 +22,7 @@ Graphical representation of an ellipse on the QGraphicsScene.
 import math
 import xml.etree.ElementTree as ET
 
-from ..qt import QtWidgets
+from ..qt import QtCore, QtWidgets
 from .shape_item import ShapeItem
 
 
@@ -47,6 +47,22 @@ class EllipseItem(QtWidgets.QGraphicsEllipseItem, ShapeItem):
 
         super().paint(painter, option, widget)
         self.drawLayerInfo(painter)
+        self._paintResizeHandles(painter, option)
+
+    def shape(self):
+        """
+        Clickable area: the handles are in the corners, outside of the ellipse.
+        """
+
+        shape = super().shape()
+        if self.isSelected() and not self.locked():
+            shape.setFillRule(QtCore.Qt.FillRule.WindingFill)
+            rect = self.rect()
+            size = self._resizeMargin()
+            for x in (rect.left(), rect.right() - size):
+                for y in (rect.top(), rect.bottom() - size):
+                    shape.addRect(x, y, size, size)
+        return shape
 
     def toSvg(self):
         """
