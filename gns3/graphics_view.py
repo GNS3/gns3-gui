@@ -342,7 +342,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
             # the scene is cleared if the project is closed while the dialog is open
             if not sip.isdeleted(image_item):
                 image_item.setTransform(QtGui.QTransform.fromScale(width / size.width(), height / size.height()))
-                image_item.setPos(center - QtCore.QPointF(width / 2, height / 2))
+                # whole pixels, like the position saved by the server
+                image_item.setPos(QtCore.QPointF((center - QtCore.QPointF(width / 2, height / 2)).toPoint()))
 
         preview(size.width(), size.height())
         self.scene().addItem(image_item)

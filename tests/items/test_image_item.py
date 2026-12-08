@@ -547,6 +547,14 @@ def test_cancelled_image_is_released(canvas, resizable_image):
     assert [reference() for reference in references] == [None, None]
 
 
+def test_inserted_image_is_on_whole_pixels(canvas, resizable_image):
+
+    insert_image(canvas, resizable_image._image_path, lambda dialog: dialog.uiWidthSpinBox.setValue(151) or True)
+    image = canvas._topology.addDrawing.call_args[0][0]
+    data = image.__json__()
+    assert image.pos() == QtCore.QPointF(data["x"], data["y"])
+
+
 def test_project_closed_during_the_dialog(canvas, resizable_image):
 
     path = resizable_image._image_path
