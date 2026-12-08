@@ -40,8 +40,8 @@ class ShapeItem(DrawingItem):
         self.setAcceptHoverEvents(True)
         self._border = 5
         self._edge = None
-        self._resize_snapshot = None
-        self._originally_movable = True
+        self._resize_data = None
+        self._resized = False
 
         if svg is None:
             self.setRect(0, 0, width, height)
@@ -54,84 +54,105 @@ class ShapeItem(DrawingItem):
         if self._id is None:
             self.create()
 
+    def _edgeAt(self, point):
+        """
+        Returns which edge is under a point.
+
+        :param point: position in item coordinates
+        :returns: "right", "left", "top", "bottom" or None
+        """
+
+        # locked objects cannot be resized
+        if self.locked():
+            return None
+        # Leave the middle of a small shape free so it can still be moved
+        border = min(self._border, self.rect().width() / 4, self.rect().height() / 4)
+        if point.x() > (self.rect().right() - border):
+            return "right"
+        elif point.x() < (self.rect().left() + border):
+            return "left"
+        elif point.y() < (self.rect().top() + border):
+            return "top"
+        elif point.y() > (self.rect().bottom() - border):
+            return "bottom"
+        return None
+
     def mousePressEvent(self, event):
         """
         Handles all mouse press events.
 
-        :param event: QMouseEvent instance
+        :param event: QGraphicsSceneMouseEvent instance
         """
 
-        self.update()
-        self._originally_movable = bool(self.flags() & QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable)
-        if self.locked():
-            self._edge = None
-            QtWidgets.QGraphicsItem.mousePressEvent(self, event)
-            return
-        if event.pos().x() > (self.rect().right() - self._border):
-            self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable, False)
-            self._edge = "right"
-
-        elif event.pos().x() < (self.rect().left() + self._border):
-            self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable, False)
-            self._edge = "left"
-
-        elif event.pos().y() < (self.rect().top() + self._border):
-            self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable, False)
-            self._edge = "top"
-
-        elif event.pos().y() > (self.rect().bottom() - self._border):
-            self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable, False)
-            self._edge = "bottom"
         if self._edge:
-            self._resize_snapshot = (QtCore.QRectF(self.rect()), event.pos(), self.sceneTransform(), self.sceneTransform().inverted()[0])
+            # Another button during a resize
+            event.accept()
+            return
+
+        self.update()
+        if event.button() == QtCore.Qt.MouseButton.LeftButton:
+            self._edge = self._edgeAt(event.pos())
+        if self._edge:
+            self._resize_data = (self.rect(), event.pos(), self.sceneTransform())
+            self._resized = False
         QtWidgets.QGraphicsItem.mousePressEvent(self, event)
 
     def mouseReleaseEvent(self, event):
         """
         Handles all mouse release events.
 
-        :param: QMouseEvent instance
+        :param: QGraphicsSceneMouseEvent instance
         """
 
+        if self._edge and event.button() != QtCore.Qt.MouseButton.LeftButton:
+            # Only the left button ends the resize
+            event.accept()
+            return
+
         self.update()
-        self.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable, self._originally_movable and not self.locked())
+        resized = self._edge and self._resized
         self._edge = None
-        self._resize_snapshot = None
         QtWidgets.QGraphicsItem.mouseReleaseEvent(self, event)
+        if resized:
+            self.updateDrawing()
 
     def mouseMoveEvent(self, event):
         """
         Handles all mouse move events.
 
-        :param event: QMouseEvent instance
+        :param event: QGraphicsSceneMouseEvent instance
         """
 
         self.update()
-        if self._edge and self._resize_snapshot and not self.locked():
-            rect, press, transform, inverse = self._resize_snapshot
-            delta = inverse.map(event.scenePos()) - press
-            resized = QtCore.QRectF(rect)
-            if self._edge == 'left':
-                resized.setLeft(rect.left() + delta.x())
-            elif self._edge == 'right':
-                resized.setRight(rect.right() + delta.x())
-            elif self._edge == 'top':
-                resized.setTop(rect.top() + delta.y())
-            else:
-                resized.setBottom(rect.bottom() + delta.y())
-            resized = resized.normalized()
-            resized.setWidth(max(1, resized.width()))
-            resized.setHeight(max(1, resized.height()))
-            self.setRect(0, 0, resized.width(), resized.height())
-            # the resized edge follows the mouse, do not snap the position to the grid
-            allowed = self._allow_snap_to_grid
-            self._allow_snap_to_grid = False
-            self.setPos(transform.map(resized.topLeft()))
-            self._allow_snap_to_grid = allowed
-            event.accept()
+        if not self._edge:
+            QtWidgets.QGraphicsItem.mouseMoveEvent(self, event)
             return
 
-        QtWidgets.QGraphicsItem.mouseMoveEvent(self, event)
+        # Measured along the shape's own axes, so rotation is handled
+        original_rect, start, scene_transform = self._resize_data
+        delta = scene_transform.inverted()[0].map(event.scenePos()) - start
+        rect = QtCore.QRectF(original_rect)
+        # Whole pixels, like the size saved in the SVG
+        if self._edge == "right":
+            rect.setRight(round(rect.right() + delta.x()))
+        elif self._edge == "left":
+            rect.setLeft(round(rect.left() + delta.x()))
+        elif self._edge == "top":
+            rect.setTop(round(rect.top() + delta.y()))
+        elif self._edge == "bottom":
+            rect.setBottom(round(rect.bottom() + delta.y()))
+        # The edge can be dragged past the opposite one
+        rect = rect.normalized()
+        self.setRect(0, 0, max(1, rect.width()), max(1, rect.height()))
+        self._setPosWithoutSnapping(scene_transform.map(rect.topLeft()))
+        self._resized = True
+
+    def sceneEvent(self, event):
+
+        if event.type() == QtCore.QEvent.Type.UngrabMouse:
+            # The mouse was taken away (e.g. by a dialog) before the release
+            self._edge = None
+        return QtWidgets.QGraphicsItem.sceneEvent(self, event)
 
     def hoverMoveEvent(self, event):
         """
@@ -140,18 +161,16 @@ class ShapeItem(DrawingItem):
         :param event: QGraphicsSceneHoverEvent instance
         """
 
-        # locked objects don't need cursors
-        if not self.locked():
-            if event.pos().x() > (self.rect().right() - self._border):
-                self._graphics_view.setCursor(QtCore.Qt.CursorShape.SizeHorCursor)
-            elif event.pos().x() < (self.rect().left() + self._border):
-                self._graphics_view.setCursor(QtCore.Qt.CursorShape.SizeHorCursor)
-            elif event.pos().y() < (self.rect().top() + self._border):
-                self._graphics_view.setCursor(QtCore.Qt.CursorShape.SizeVerCursor)
-            elif event.pos().y() > (self.rect().bottom() - self._border):
-                self._graphics_view.setCursor(QtCore.Qt.CursorShape.SizeVerCursor)
-            else:
-                self._graphics_view.setCursor(QtCore.Qt.CursorShape.SizeAllCursor)
+        edge = self._edgeAt(event.pos())
+        if edge in ("left", "right"):
+            self.setCursor(QtCore.Qt.CursorShape.SizeHorCursor)
+        elif edge in ("top", "bottom"):
+            self.setCursor(QtCore.Qt.CursorShape.SizeVerCursor)
+        elif not self.locked():
+            self.setCursor(QtCore.Qt.CursorShape.SizeAllCursor)
+        else:
+            # locked objects don't need cursors
+            self.unsetCursor()
 
     def hoverLeaveEvent(self, event):
         """
@@ -160,9 +179,8 @@ class ShapeItem(DrawingItem):
         :param event: QGraphicsSceneHoverEvent instance
         """
 
-        # locked objects don't need cursors
-        if not self.locked():
-            self._graphics_view.setCursor(QtCore.Qt.CursorShape.ArrowCursor)
+        # Show the cursor of the current view mode again
+        self.unsetCursor()
 
     def setWidthAndHeight(self, width, height):
         self.setRect(0, 0, width, height)

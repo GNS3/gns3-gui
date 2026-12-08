@@ -15,7 +15,9 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Graphical representation of a visual line on the topology canvas."""
+"""
+Graphical representation of a line on the QGraphicsScene.
+"""
 
 import xml.etree.ElementTree as ET
 
@@ -24,119 +26,244 @@ from .drawing_item import DrawingItem
 
 
 class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
-    """Line body movement is Qt's; endpoint drags belong to CanvasLines."""
+
+    """
+    Class to draw a line on the scene.
+    """
+
+    # Distance from the line where it can be clicked
+    CLICK_MARGIN = 4
+
+    # Distance (in screen pixels) from an end where resizing starts
+    RESIZE_MARGIN = 7
 
     def __init__(self, dst=None, svg=None, **kws):
+
+        self._resize_end = None
+        self._resized = False
         super().__init__(svg=svg, **kws)
         self.setAcceptHoverEvents(True)
+
         if svg is None:
-            self.setPen(QtGui.QPen(QtCore.Qt.GlobalColor.black, 2,
-                                  QtCore.Qt.PenStyle.SolidLine,
-                                  QtCore.Qt.PenCapStyle.RoundCap,
-                                  QtCore.Qt.PenJoinStyle.RoundJoin))
             if dst is not None:
-                self.setLine(QtCore.QLineF(QtCore.QPointF(), QtCore.QPointF(dst)))
+                self.setLine(0,
+                             0,
+                             dst.x(),
+                             dst.y())
+                pen = QtGui.QPen(QtCore.Qt.GlobalColor.black, 2, QtCore.Qt.PenStyle.SolidLine, QtCore.Qt.PenCapStyle.RoundCap, QtCore.Qt.PenJoinStyle.RoundJoin)
+                self.setPen(pen)
         else:
             self.fromSvg(svg)
-
-    def boundingRect(self):
-        # Include the painted endpoint handles, even for a thin horizontal line.
-        return super().boundingRect().adjusted(-5, -5, 5, 5)
-
-    def shape(self):
-        path = QtGui.QPainterPath()
-        path.moveTo(self.line().p1())
-        path.lineTo(self.line().p2())
-        stroker = QtGui.QPainterPathStroker()
-        stroker.setWidth(max(8, self.pen().widthF()))
-        return stroker.createStroke(path)
+        if self._id is None:
+            self.create()
 
     def paint(self, painter, option, widget=None):
+        """
+        Paints the contents of an item in local coordinates.
+
+        :param painter: QPainter instance
+        :param option: QStyleOptionGraphicsItem instance
+        :param widget: QWidget instance
+        """
+
         super().paint(painter, option, widget)
         self.drawLayerInfo(painter)
         if self.isSelected() and not self.locked():
+            # Resize handles keep the same on-screen size at any zoom level
+            size = 6 / self._viewScale()
             painter.save()
-            painter.setPen(QtGui.QPen(QtGui.QColor('#3484c6'), 0))
-            painter.setBrush(QtGui.QColor('white'))
-            device = painter.worldTransform()
+            # colors from the current style, like the rest of the selection
+            painter.setPen(QtGui.QPen(option.palette.color(QtGui.QPalette.ColorRole.Highlight), 0))
+            painter.setBrush(option.palette.color(QtGui.QPalette.ColorRole.Base))
             for point in (self.line().p1(), self.line().p2()):
-                painter.save()
-                painter.resetTransform()
-                center = device.map(point)
-                painter.drawRect(QtCore.QRectF(center.x() - 4, center.y() - 4, 8, 8))
-                painter.restore()
+                painter.drawRect(QtCore.QRectF(point.x() - size / 2, point.y() - size / 2, size, size))
             painter.restore()
 
     def toSvg(self):
-        svg = ET.Element('svg')
-        line = self.line()
-        width = max(1, abs(line.dx()))
-        height = max(1, abs(line.dy()))
-        svg.set('width', format(width, '.15g'))
-        svg.set('height', format(height, '.15g'))
-        # Preserve negative endpoint coordinates and a nonzero SVG viewport for
-        # horizontal/vertical lines. Stroke padding avoids clipping thick ends.
-        padding = self.pen().widthF() / 2
-        svg.set('viewBox', '{} {} {} {}'.format(
-            min(line.x1(), line.x2()) - padding,
-            min(line.y1(), line.y2()) - padding,
-            width + 2 * padding, height + 2 * padding))
-        element = ET.SubElement(svg, 'line')
-        for name, value in [('x1', line.x1()), ('y1', line.y1()),
-                            ('x2', line.x2()), ('y2', line.y2())]:
-            element.set(name, format(value, '.15g'))
-        self._styleSvg(element)
-        element.set('stroke-opacity', str(self.pen().color().alphaF()))
-        return ET.tostring(svg, encoding='unicode')
+        """
+        Return an SVG version of the shape
+        """
+        svg = ET.Element("svg")
+        width = abs(self.line().x1() - self.line().x2())
+        height = abs(self.line().y1() - self.line().y2())
+        svg.set("width", str(int(width)))
+        svg.set("height", str(int(height)))
 
-    def __json__(self):
-        # The drawing API accepts integer positions. Keep the fractional part
-        # in the SVG endpoints so an acknowledgment cannot shift a line drawn
-        # or moved at high zoom. Works with rotated lines and Qt parents too.
-        position = self.scenePos()
-        origin = QtCore.QPointF(round(position.x()), round(position.y()))
-        if position != origin:
-            points = [self.mapToScene(point) for point in (self.line().p1(), self.line().p2())]
-            allowed = self._allow_snap_to_grid
-            self._allow_snap_to_grid = False
-            try:
-                parent = self.parentItem()
-                self.setPos(parent.mapFromScene(origin) if parent else origin)
-                self.setLine(QtCore.QLineF(*(self.mapFromScene(point) for point in points)))
-            finally:
-                self._allow_snap_to_grid = allowed
-        data = super().__json__()
-        data['x'], data['y'] = round(self.scenePos().x()), round(self.scenePos().y())
-        return data
+        line = ET.SubElement(svg, "line")
+        line.set("x1", str(int(self.line().x1())))
+        line.set("x2", str(int(self.line().x2())))
+        line.set("y1", str(int(self.line().y1())))
+        line.set("y2", str(int(self.line().y2())))
+        line = self._styleSvg(line)
+
+        return ET.tostring(svg, encoding="utf-8").decode("utf-8")
 
     def fromSvg(self, svg):
-        root = ET.fromstring(svg)
-        element = next((child for child in root.iter()
-                        if child.tag.rsplit('}', 1)[-1] == 'line'), None)
-        if element is None:
-            self.setLine(0, 0, float(root.get('width', 0)), float(root.get('height', 0)))
-            return
-        self.setLine(*(float(element.get(name, 0)) for name in ('x1', 'y1', 'x2', 'y2')))
-        pen = self._penFromSVGElement(element)
-        color = pen.color()
-        color.setAlphaF(max(0, min(1, float(element.get('stroke-opacity', 1)))))
-        pen.setColor(color)
-        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+        """
+        Import element informations from an SVG
+        """
+        svg = ET.fromstring(svg)
+        width = float(svg.get("width", 0))
+        height = float(svg.get("height", 0))
+
+        # Backup the pos and restore it
+        pos = self.pos()
+        y1 = self.line().y1()
+        self.setLine(0, 0, width, height)
+
+        pen = QtGui.QPen()
+
+        if len(svg):
+            pen = self._penFromSVGElement(svg[0])
+            self.setLine(
+                float(svg[0].get("x1")),
+                float(svg[0].get("y1")),
+                float(svg[0].get("x2")),
+                float(svg[0].get("y2"))
+            )
+        self.setPos(pos)
         self.setPen(pen)
+        self.update()
+
+    def boundingRect(self):
+        """
+        Bounding rectangle of the line, with room for the clickable area and the resize handles.
+        """
+
+        margin = self.CLICK_MARGIN
+        if self.isSelected():
+            margin = max(margin, self.RESIZE_MARGIN / self._viewScale())
+        return super().boundingRect().adjusted(-margin, -margin, margin, margin)
+
+    def shape(self):
+        """
+        Clickable area: a thin line would be hard to select, and the handles
+        can also be reached from just outside the line.
+        """
+
+        path = QtGui.QPainterPath(self.line().p1())
+        path.lineTo(self.line().p2())
+        stroker = QtGui.QPainterPathStroker()
+        stroker.setWidth(max(self.CLICK_MARGIN * 2, self.pen().width()))
+        stroker.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+        shape = stroker.createStroke(path)
+        if self.isSelected() and not self.locked():
+            shape.setFillRule(QtCore.Qt.FillRule.WindingFill)
+            margin = self.RESIZE_MARGIN / self._viewScale()
+            for point in (self.line().p1(), self.line().p2()):
+                shape.addRect(point.x() - margin, point.y() - margin, margin * 2, margin * 2)
+        return shape
+
+    def _endAt(self, point):
+        """
+        Returns which end of the line is under a point.
+
+        :param point: position in item coordinates
+        :returns: "p1", "p2" or None
+        """
+
+        # Only a selected line shows its handles and can be resized
+        if self.locked() or not self.isSelected():
+            return None
+        # Leave the middle of a short line free so it can still be moved
+        margin = min(self.RESIZE_MARGIN / self._viewScale(), self.line().length() / 3)
+        for end, position in (("p1", self.line().p1()), ("p2", self.line().p2())):
+            if abs(point.x() - position.x()) <= margin and abs(point.y() - position.y()) <= margin:
+                return end
+        return None
 
     def hoverMoveEvent(self, event):
-        if not self.locked():
-            self._graphics_view.setCursor(QtCore.Qt.CursorShape.SizeAllCursor)
-        super().hoverMoveEvent(event)
+        """
+        Handles all hover move events.
+
+        :param event: QGraphicsSceneHoverEvent instance
+        """
+
+        if self._endAt(event.pos()):
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+        elif not self.locked():
+            self.setCursor(QtCore.Qt.CursorShape.SizeAllCursor)
+        else:
+            # locked objects don't need cursors
+            self.unsetCursor()
 
     def hoverLeaveEvent(self, event):
-        self._graphics_view._lines.restoreCursor()
-        super().hoverLeaveEvent(event)
+        """
+        Handles all hover leave events.
 
-    def mouseDoubleClickEvent(self, event):
-        if not self.locked() and event.button() == QtCore.Qt.MouseButton.LeftButton:
-            self._graphics_view._lines.edit([self])
+        :param event: QGraphicsSceneHoverEvent instance
+        """
+
+        # Show the cursor of the current view mode again
+        self.unsetCursor()
+
+    def mousePressEvent(self, event):
+        """
+        Handles all mouse press events.
+
+        :param event: QGraphicsSceneMouseEvent instance
+        """
+
+        if self._resize_end:
+            # Another button during a resize
             event.accept()
             return
-        super().mouseDoubleClickEvent(event)
+
+        if event.button() == QtCore.Qt.MouseButton.LeftButton:
+            self._resize_end = self._endAt(event.pos())
+            self._resized = False
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        """
+        Handles all mouse move events.
+
+        :param event: QGraphicsSceneMouseEvent instance
+        """
+
+        if not self._resize_end:
+            super().mouseMoveEvent(event)
+            return
+
+        # Whole pixels, like the coordinates saved in the SVG
+        point = QtCore.QPointF(event.pos().toPoint())
+        line = self.line()
+        if self._resize_end == "p1" and point != line.p2():
+            line.setP1(point)
+        elif self._resize_end == "p2" and point != line.p1():
+            line.setP2(point)
+        self.setLine(line)
+        self._resized = True
+
+    def mouseReleaseEvent(self, event):
+        """
+        Handles all mouse release events.
+
+        :param event: QGraphicsSceneMouseEvent instance
+        """
+
+        if self._resize_end and event.button() != QtCore.Qt.MouseButton.LeftButton:
+            # Only the left button ends the resize
+            event.accept()
+            return
+
+        resized = self._resize_end and self._resized
+        self._resize_end = None
+        super().mouseReleaseEvent(event)
+        if resized:
+            self.updateDrawing()
+
+    def sceneEvent(self, event):
+
+        if event.type() == QtCore.QEvent.Type.UngrabMouse:
+            # The mouse was taken away (e.g. by a dialog) before the release
+            self._resize_end = None
+        return super().sceneEvent(event)
+
+    def itemChange(self, change, value):
+
+        if change == self.GraphicsItemChange.ItemSelectedChange:
+            # The handles are outside of the line
+            self.prepareGeometryChange()
+        # Qt finds the Qt method first; snapping and saving are in DrawingItem
+        return DrawingItem.itemChange(self, change, value)

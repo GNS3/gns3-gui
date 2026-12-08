@@ -150,17 +150,6 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         self.fromSvg(ET.tostring(root, encoding="unicode"))
         self.update()
 
-    def _viewScale(self):
-        """
-        Returns the zoom level of the view showing the image.
-        """
-
-        scene = self.scene()
-        views = scene.views() if scene else []
-        if not views:
-            return 1
-        return max(0.01, views[0].transform().m11())
-
     def resizeEdgeAt(self, point):
         """
         Returns which edge or corner is under a point.
@@ -403,14 +392,7 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
             # An older state from the server would move the image under the
             # mouse; the new size and position are saved on release
             return True
-        # The server returns the position it was given: snapping it to the
-        # grid again would move a resized image away from its other side
-        allowed = self._allow_snap_to_grid
-        self._allow_snap_to_grid = False
-        try:
-            return super().updateDrawingCallback(result, error=error, **kwargs)
-        finally:
-            self._allow_snap_to_grid = allowed
+        return super().updateDrawingCallback(result, error=error, **kwargs)
 
     def _setScenePosition(self, position):
         """
@@ -420,9 +402,4 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         """
 
         parent = self.parentItem()
-        allowed = self._allow_snap_to_grid
-        self._allow_snap_to_grid = False
-        try:
-            self.setPos(parent.mapFromScene(position) if parent else position)
-        finally:
-            self._allow_snap_to_grid = allowed
+        self._setPosWithoutSnapping(parent.mapFromScene(position) if parent else position)

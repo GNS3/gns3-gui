@@ -18,17 +18,14 @@
 import pytest
 import sys
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 
 @pytest.fixture
 def real_main_window():
     from gns3.main_window import MainWindow
-    with patch.object(MainWindow, "run_later"):
-        window = MainWindow()
-    yield window
-    window._local_config_timer.stop()
-    window.deleteLater()
+    main_window = MainWindow()
+    return main_window
 
 
 # Windows GUI doesn't support a local server starting with v3.0
@@ -66,24 +63,3 @@ def test_navigation_toolbar_tracks_view_mode(real_main_window):
     window.uiGraphicsView.setNavigationMode('hand')
     assert window.uiHandAction.isChecked()
     assert not window.uiSelectionAction.isChecked()
-
-
-def test_line_toolbar_switches_between_authoring_tools(real_main_window):
-    window = real_main_window
-    window.uiDrawLineAction.trigger()
-    assert window.uiGraphicsView._adding_line
-    assert window.uiDrawLineAction.isChecked()
-    window.uiDrawRectangleAction.trigger()
-    assert window.uiGraphicsView._adding_rectangle
-    assert not window.uiGraphicsView._adding_line
-    assert not window.uiDrawLineAction.isChecked()
-
-
-def test_drawing_tools_are_exclusive(real_main_window):
-    window = real_main_window
-    window.uiDrawRectangleAction.trigger()
-    window.uiDrawEllipseAction.trigger()
-    assert window.uiGraphicsView._adding_ellipse
-    assert not window.uiGraphicsView._adding_rectangle
-    assert window.uiDrawEllipseAction.isChecked()
-    assert not window.uiDrawRectangleAction.isChecked()

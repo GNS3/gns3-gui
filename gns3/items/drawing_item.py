@@ -19,7 +19,6 @@ from ..qt import QtCore, QtWidgets, qslot, QtGui
 from .utils import colorFromSvg
 
 import uuid
-import math
 import logging
 import binascii
 log = logging.getLogger(__name__)
@@ -114,12 +113,39 @@ class DrawingItem:
                 return True
             log.error("Error while updating drawing: {}".format(result["message"]))
             return False
-        self.setPos(QtCore.QPointF(result["x"], result["y"]))
+        # The server returns the position it was given: snapping it to the
+        # grid again would move a resized drawing away from its other side
+        self._setPosWithoutSnapping(QtCore.QPointF(result["x"], result["y"]))
         self.setZValue(result["z"])
         self.setLocked(result["locked"])
         self.setRotation(result["rotation"])
         if "svg" in result:
             self.fromSvg(result["svg"])
+
+    def _setPosWithoutSnapping(self, position):
+        """
+        Moves the drawing without snapping it to the grid.
+
+        :param position: new position
+        """
+
+        allowed = self._allow_snap_to_grid
+        self._allow_snap_to_grid = False
+        try:
+            self.setPos(position)
+        finally:
+            self._allow_snap_to_grid = allowed
+
+    def _viewScale(self):
+        """
+        Returns the zoom level of the view showing the drawing.
+        """
+
+        scene = self.scene()
+        views = scene.views() if scene else []
+        if not views:
+            return 1
+        return max(0.01, views[0].transform().m11())
 
     def handleKeyPressEvent(self, event):
         """
@@ -287,9 +313,10 @@ class DrawingItem:
             pass  # Solid line
         else:
             element.set("stroke-dasharray", dasharray)
-        element.set("stroke-width", format(pen.widthF(), ".15g"))
+        element.set("stroke-width", str(pen.width()))
         element.set("stroke", pen.color().name())
-        element.set("stroke-opacity", str(pen.color().alphaF()))
+        if pen.color().alpha() != 255:
+            element.set("stroke-opacity", str(pen.color().alphaF()))
         return element
 
     def _penFromSVGElement(self, svg):
@@ -300,13 +327,11 @@ class DrawingItem:
         """
         pen = QtGui.QPen()
         if svg.get("stroke-width"):
-            width = float(svg.get("stroke-width").removesuffix('px'))
-            if not math.isfinite(width) or width < 0:
-                raise ValueError('Invalid SVG stroke width')
-            pen.setWidthF(width)
+            pen.setWidth(int(svg.get("stroke-width")))
         if svg.get("stroke"):
             color = colorFromSvg(svg.get("stroke"))
-            color.setAlphaF(max(0, min(1, float(svg.get('stroke-opacity', 1)))))
+            if svg.get("stroke-opacity"):
+                color.setAlphaF(float(svg.get("stroke-opacity")))
             pen.setColor(color)
         # Map SVG stroke style (border of the element to the Qt version)
         if not svg.get("stroke"):
