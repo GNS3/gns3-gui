@@ -316,7 +316,7 @@ def test_svg_precision_negative_endpoints_opacity_and_nonzero_viewport(line_canv
     item.setPen(pen)
     svg = ET.fromstring(item.toSvg())
     assert float(svg.get('width')) > 0 and float(svg.get('height')) > 0
-    # Metadata may precede the line when a drawing is stored in a container.
+    # Metadata may precede the line.
     svg.insert(0, ET.Element('metadata'))
     copy = LineItem(svg=ET.tostring(svg, encoding='unicode'))
     assert copy.line() == item.line()

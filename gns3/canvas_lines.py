@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Two-click visual lines and viewport-sized endpoint hit areas.
-
-This controller is independent of containers. When CanvasGroups is installed,
-its selection/clip rules and persistence remain authoritative.
-"""
+"""Two-click visual lines and viewport-sized endpoint hit areas."""
 
 from .qt import QtCore, QtGui, QtWidgets, sip_is_deleted
 from .items.line_item import LineItem
@@ -47,12 +43,8 @@ class CanvasLines:
         self._hovering_endpoint = False
 
     def save(self, items):
-        groups = getattr(self.view, "_groups", None)
-        if groups is not None:
-            groups.save(items)
-        else:
-            for item in items:
-                item.updateDrawing()
+        for item in items:
+            item.updateDrawing()
 
     def edit(self, items):
         items = [item for item in items if not item.locked()]
@@ -60,26 +52,13 @@ class CanvasLines:
             self.save([item for item in items if not sip_is_deleted(item) and item.scene() is self.view.scene()])
 
     def endpointAt(self, position):
-        groups = getattr(self.view, "_groups", None)
         pixel = self.view.mapFromScene(position)
         top = self.view.itemAt(pixel)
         for item in self.view.scene().selectedItems():
             if not isinstance(item, LineItem) or not item.isSelected() or not item.isVisible() or item.locked():
                 continue
-            if groups is not None and groups.target(item) is not item:
-                continue
-            if top is not None and top is not item and not top.isAncestorOf(item) and not item.isAncestorOf(top):
+            if top is not None and top is not item:
                 continue  # Do not grab an endpoint hidden by another element.
-            ancestor = item.parentItem()
-            while ancestor is not None:
-                if getattr(ancestor, "locked", lambda: False)():
-                    break
-                if (ancestor.flags() & QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemClipsChildrenToShape and
-                        not ancestor.shape().contains(ancestor.mapFromScene(position))):
-                    break
-                ancestor = ancestor.parentItem()
-            if ancestor is not None:
-                continue
             endpoints = (item.line().p1(), item.line().p2())
             distances = [(self.view.mapFromScene(item.mapToScene(point)) - pixel).manhattanLength()
                          for point in endpoints]
@@ -108,10 +87,7 @@ class CanvasLines:
                 self._cancelled_context = True
                 self.cancel()
             elif self.origin is None:
-                # A container's blank editing background is also an empty area.
-                groups = getattr(self.view, "_groups", None)
-                item = self.view.itemAt(event.position().toPoint())
-                if item is None or (groups is not None and item is groups.editing):
+                if self.view.itemAt(event.position().toPoint()) is None:
                     self.origin = position
                     self.preview = QtWidgets.QGraphicsLineItem(QtCore.QLineF(position, position))
                     pen = QtGui.QPen(QtGui.QColor("#3484c6"), 2, QtCore.Qt.PenStyle.DashLine)
@@ -148,16 +124,11 @@ class CanvasLines:
         if (adding or self.view._dragging or button != QtCore.Qt.MouseButton.LeftButton or
                 event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier):
             return False
-        groups = getattr(self.view, "_groups", None)
-        if groups is not None and groups.resizeHandleAt(position):
-            return False  # Existing container corner priority is unchanged.
         hit = self.endpointAt(position)
         if hit:
             item, index = hit
             inverse, invertible = item.sceneTransform().inverted()
             if invertible:
-                if groups is not None:
-                    groups.clearDrag()
                 self._resize = (item, index, QtCore.QLineF(item.line()), inverse, position)
                 self._consumed_button = button
                 self.view.setCursor(QtCore.Qt.CursorShape.CrossCursor)
@@ -188,8 +159,7 @@ class CanvasLines:
             return True
         if not event.buttons() and not any((self.view._adding_link, self.view._adding_note,
                                            self.view._adding_rectangle, self.view._adding_ellipse)):
-            groups = getattr(self.view, "_groups", None)
-            if (groups is None or not groups.resizeHandleAt(position)) and self.endpointAt(position):
+            if self.endpointAt(position):
                 self._hovering_endpoint = True
                 self.view.setCursor(QtCore.Qt.CursorShape.CrossCursor)
                 event.accept()
@@ -219,7 +189,7 @@ class CanvasLines:
         return False
 
     def finishMove(self):
-        if self._moving and getattr(self.view, "_groups", None) is None:
+        if self._moving:
             self.save([item for item in self.view.scene().selectedItems() if isinstance(item, LineItem) and not item.locked()])
         self._moving = False
 

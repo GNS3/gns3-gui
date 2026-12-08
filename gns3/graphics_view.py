@@ -331,13 +331,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         """Choose two scene points before confirming the visual line style."""
         self._lines.cancel()
         if state:
-            cancel_shape = getattr(self, "cancelShapeDrawing", None)
-            if cancel_shape is not None:
-                cancel_shape()
-            groups = getattr(self, "_groups", None)
-            if groups is not None and groups.selection_pending:
-                groups.selection_pending = groups.selection_started = False
-                self._main_window.uiStatusBar.clearMessage()
+            self.cancelShapeDrawing()
             self.addingLinkSlot(False)
             self._main_window.uiAddLinkAction.setChecked(False)
             self._adding_note = self._adding_rectangle = self._adding_ellipse = False
