@@ -202,6 +202,11 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
 
     def mousePressEvent(self, event):
 
+        if self._resize_edge or self._resize_cancelled:
+            # Another button during a resize
+            event.accept()
+            return
+
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
             self._resize_edge = self.resizeEdgeAt(event.pos())
         if self._resize_edge:
@@ -285,6 +290,11 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         self._setScenePosition(start_position + movement)
 
     def mouseReleaseEvent(self, event):
+
+        if (self._resize_edge or self._resize_cancelled) and event.button() != QtCore.Qt.MouseButton.LeftButton:
+            # Only the left button ends the resize
+            event.accept()
+            return
 
         if self._resize_cancelled:
             self._resize_cancelled = False

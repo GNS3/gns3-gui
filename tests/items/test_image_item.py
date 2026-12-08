@@ -391,6 +391,20 @@ def test_shift_still_drags_the_view_elsewhere(canvas, resizable_image, case):
     assert size(resizable_image) == QtCore.QSizeF(100, 50)
 
 
+@pytest.mark.parametrize("button", [QtCore.Qt.MouseButton.MiddleButton, QtCore.Qt.MouseButton.BackButton])
+def test_another_button_does_not_end_the_resize(canvas, resizable_image, button):
+
+    start = point(resizable_image, "br")
+    end = start + QtCore.QPointF(40, 20)
+    press_and_move(canvas, start, end)
+    QTest.mouseClick(canvas.viewport(), button, pos=canvas.mapFromScene(end))
+    assert resizable_image._resize_dimensions == (140, 70)
+    QTest.mouseRelease(canvas.viewport(), LEFT, pos=canvas.mapFromScene(end))
+    assert size(resizable_image) == QtCore.QSizeF(140, 70)
+    assert resizable_image.pos() == QtCore.QPointF(100, 100)
+    assert resizable_image.transform().isIdentity()
+
+
 def test_drawing_keys_and_saving_still_work(canvas, resizable_image):
 
     resizable_image.setFocus()
