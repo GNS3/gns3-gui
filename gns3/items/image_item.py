@@ -51,10 +51,10 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
     def __init__(self, image_path=None, pos=None, svg=None, **kws):
 
         self._image_path = image_path
-        self._keep_aspect_ratio = True
         self._resize_edge = None
         self._resize_data = None
         self._resize_dimensions = None
+        self._resize_pointer = None
         self._resize_cancelled = False
         # Because we call the Qt C++ code we need to handle the case of pos is None otherwise we will get a conversion error
         if pos:
@@ -103,35 +103,7 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
             painter.restore()
 
     def fromSvg(self, svg):
-
-        try:
-            root = ET.fromstring(svg.encode("utf-8"))
-        except ET.ParseError:
-            # Let Qt render what it can, like before
-            log.warning("Could not parse the image SVG, it cannot be resized")
-            renderer = QImageSvgRenderer(svg)
-            self.setSharedRenderer(renderer)
-            return
-
-        if root.get("data-gns3-keep-aspect") is None:
-            # Never resized: keep the SVG exactly as before
-            renderer = QImageSvgRenderer(svg)
-            self.setSharedRenderer(renderer)
-            return
-
-        # The server extracts an embedded image that is a direct child of the SVG
-        # into a separate file and rebuilds the SVG with the image's own size,
-        # which would lose the new size. An SVG <g> element around the image
-        # keeps the SVG as it is without changing how it renders.
-        for index, child in enumerate(list(root)):
-            if child.tag == "{%s}image" % SVG_NS:
-                root.remove(child)
-                group = ET.Element("{%s}g" % SVG_NS)
-                group.append(child)
-                root.insert(index, group)
-
-        self._keep_aspect_ratio = root.get("data-gns3-keep-aspect") != "false"
-        renderer = QImageSvgRenderer(ET.tostring(root, encoding="unicode"))
+        renderer = QImageSvgRenderer(svg)
         self.setSharedRenderer(renderer)
 
     def toSvg(self):
@@ -139,24 +111,6 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         Return an SVG version of the shape
         """
         return self.renderer().svg()
-
-    def keepAspectRatio(self):
-        """
-        Returns whether resizing keeps the aspect ratio.
-
-        :returns: boolean
-        """
-
-        return self._keep_aspect_ratio
-
-    def setKeepAspectRatio(self, keep_aspect_ratio):
-        """
-        Sets whether resizing keeps the aspect ratio.
-
-        :param keep_aspect_ratio: boolean
-        """
-
-        self._keep_aspect_ratio = keep_aspect_ratio
 
     def setDimensions(self, width, height):
         """
@@ -180,7 +134,16 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         root.set("width", format(width, ".15g"))
         root.set("height", format(height, ".15g"))
         root.set("preserveAspectRatio", "none")
-        root.set("data-gns3-keep-aspect", "true" if self._keep_aspect_ratio else "false")
+        # The server extracts an embedded image that is a direct child of the SVG
+        # into a separate file and rebuilds the SVG with the image's own size,
+        # which would lose the new size. An SVG <g> element around the image
+        # keeps the SVG as it is without changing how it renders.
+        for index, child in enumerate(list(root)):
+            if child.tag == "{%s}image" % SVG_NS:
+                root.remove(child)
+                group = ET.Element("{%s}g" % SVG_NS)
+                group.append(child)
+                root.insert(index, group)
         self.prepareGeometryChange()
         self.fromSvg(ET.tostring(root, encoding="unicode"))
         self.update()
@@ -243,6 +206,7 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
             self._resize_data = (QtCore.QRectF(self.boundingRect()), self.scenePos(), event.pos(),
                                  self.sceneTransform().inverted()[0], self.transform(), self.sceneTransform())
             self._resize_dimensions = None
+            self._resize_pointer = None
             event.accept()
             return
         super().mousePressEvent(event)
@@ -257,15 +221,26 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
             super().mouseMoveEvent(event)
             return
 
+        self._resize_pointer = event.scenePos()
+        self._previewResize(bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier))
+        event.accept()
+
+    def _previewResize(self, keep_aspect_ratio):
+        """
+        Shows the size for the current mouse position.
+
+        :param keep_aspect_ratio: boolean
+        """
+
         rect, origin, press, inverse, original_transform, scene_transform = self._resize_data
         edge = self._resize_edge
         # Measured along the image's own axes, so rotation is handled
-        delta = inverse.map(event.scenePos()) - press
+        delta = inverse.map(self._resize_pointer) - press
         width = rect.width() + (-delta.x() if "l" in edge else delta.x() if "r" in edge else 0)
         height = rect.height() + (-delta.y() if "t" in edge else delta.y() if "b" in edge else 0)
         width = max(self.MIN_SIZE, min(self.MAX_SIZE, width))
         height = max(self.MIN_SIZE, min(self.MAX_SIZE, height))
-        if self._keep_aspect_ratio:
+        if keep_aspect_ratio:
             if len(edge) == 2:
                 # Project the pointer onto the diagonal, so the size does not
                 # jump when the dominant axis changes
@@ -290,7 +265,6 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         self.setTransform(QtGui.QTransform.fromScale(width / rect.width(), height / rect.height()) * original_transform)
         self._resize_dimensions = (width, height)
         self._setScenePosition(origin + movement)
-        event.accept()
 
     def mouseReleaseEvent(self, event):
 
@@ -305,7 +279,14 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         position = self.scenePos()
         self.setTransform(self._resize_data[4])
         if self._resize_dimensions is not None:
-            self.setDimensions(*self._resize_dimensions)
+            try:
+                self.setDimensions(*self._resize_dimensions)
+            except ET.ParseError as e:
+                # Qt can show some SVGs that are not valid XML
+                log.warning("Could not resize the image: {}".format(e))
+                self._cancelResize()
+                event.accept()
+                return
         self._setScenePosition(position)
         resized = self._resize_dimensions is not None
         self._resize_edge = None
@@ -334,8 +315,32 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
             self._resize_cancelled = True
             event.accept()
             return
+        if self._resize_edge and event.key() == QtCore.Qt.Key.Key_Shift:
+            self._shiftChanged(True)
+            event.accept()
+            return
         # Qt finds the Qt method first; the drawing keys are in DrawingItem
         DrawingItem.keyPressEvent(self, event)
+
+    def keyReleaseEvent(self, event):
+
+        if self._resize_edge and event.key() == QtCore.Qt.Key.Key_Shift:
+            self._shiftChanged(False)
+            event.accept()
+            return
+        # Qt finds the Qt method first; the drawing keys are in DrawingItem
+        DrawingItem.keyReleaseEvent(self, event)
+
+    def _shiftChanged(self, held):
+        """
+        Shift keeps the aspect ratio: updates the preview even if the mouse is still.
+
+        :param held: whether Shift is held (boolean)
+        """
+
+        # Nothing to update until the mouse has moved
+        if self._resize_pointer is not None:
+            self._previewResize(held)
 
     def itemChange(self, change, value):
 

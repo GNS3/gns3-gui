@@ -337,8 +337,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         if not image_dialog.exec():
             return
         width, height = image_dialog.dimensions()
-        image_item.setKeepAspectRatio(image_dialog.keepAspectRatio())
-        if (width, height) != (size.width(), size.height()) or not image_item.keepAspectRatio():
+        if (width, height) != (size.width(), size.height()):
             # keep the image centered where it would have been
             center = image_item.mapToScene(image_item.boundingRect().center())
             image_item.setDimensions(width, height)
@@ -574,7 +573,11 @@ class GraphicsView(QtWidgets.QGraphicsView):
                 if isinstance(it, LinkItem):
                     it.setHovered(False)
 
-        if (event.buttons() == QtCore.Qt.MouseButton.LeftButton and event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier) or event.buttons() == QtCore.Qt.MouseButton.MiddleButton:
+        # SHIFT keeps the aspect ratio when an image is resized, so it does not drag the view from there
+        resizing_image = (not adding_item and isinstance(item, ImageItem) and
+                          item.resizeEdgeAt(item.mapFromScene(self.mapToScene(event.position().toPoint()))) is not None)
+
+        if (event.buttons() == QtCore.Qt.MouseButton.LeftButton and event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier and not resizing_image) or event.buttons() == QtCore.Qt.MouseButton.MiddleButton:
             # checks to see if either the middle mouse is pressed
             # or a combination of left mouse button and SHIT key are pressed to start dragging the view
             self._last_mouse_position = self.mapFromGlobal(event.globalPosition())

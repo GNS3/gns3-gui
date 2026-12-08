@@ -84,12 +84,3 @@ class ImagePropertiesDialog(QtWidgets.QDialog, Ui_uiImagePropertiesDialog):
         """
 
         return self.uiWidthSpinBox.value(), self.uiHeightSpinBox.value()
-
-    def keepAspectRatio(self):
-        """
-        Returns whether the aspect ratio is kept.
-
-        :returns: boolean
-        """
-
-        return self.uiKeepAspectRatioCheckBox.isChecked()

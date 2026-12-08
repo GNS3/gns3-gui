@@ -52,6 +52,7 @@ def test_json(image):
 
 
 LEFT = QtCore.Qt.MouseButton.LeftButton
+SHIFT = QtCore.Qt.KeyboardModifier.ShiftModifier
 SVG_NS = "{http://www.w3.org/2000/svg}"
 
 
@@ -116,6 +117,27 @@ def drag(canvas, start, end):
     QTest.mouseRelease(canvas.viewport(), LEFT, pos=canvas.mapFromScene(end))
 
 
+def shift_mouse(canvas, event_type, position):
+    """
+    Sends a left button event with Shift held. QTest.mouseMove has no modifiers,
+    and QTest adds the buttons that other tests have not released.
+    """
+
+    position = QtCore.QPointF(canvas.mapFromScene(position))
+    moving = event_type == QtCore.QEvent.Type.MouseMove
+    released = event_type == QtCore.QEvent.Type.MouseButtonRelease
+    event = QtGui.QMouseEvent(event_type, position, canvas.viewport().mapToGlobal(position),
+                              QtCore.Qt.MouseButton.NoButton if moving else LEFT,
+                              QtCore.Qt.MouseButton.NoButton if released else LEFT, SHIFT)
+    QtWidgets.QApplication.sendEvent(canvas.viewport(), event)
+
+
+def shift_drag(canvas, start, end):
+    shift_mouse(canvas, QtCore.QEvent.Type.MouseButtonPress, start)
+    shift_mouse(canvas, QtCore.QEvent.Type.MouseMove, end)
+    shift_mouse(canvas, QtCore.QEvent.Type.MouseButtonRelease, end)
+
+
 def size(image):
     return image.boundingRect().size()
 
@@ -127,7 +149,6 @@ def test_insert_asks_for_the_size(canvas, resizable_image, accepted):
     with patch("gns3.graphics_view.ImagePropertiesDialog") as dialog, patch.object(ImageItem, "create"):
         dialog.return_value.exec.return_value = accepted
         dialog.return_value.dimensions.return_value = (400, 200)
-        dialog.return_value.keepAspectRatio.return_value = True
         canvas.addImage(path)
     assert dialog.call_args[0][1:] == (100, 50)
     images = [item for item in canvas.scene().items() if isinstance(item, ImageItem)]
@@ -146,31 +167,31 @@ def test_image_never_resized_keeps_the_same_svg(resizable_image):
 
 
 @pytest.mark.parametrize("where", ["tl", "tr", "bl", "br"])
-@pytest.mark.parametrize("keep_aspect_ratio", [True, False])
-def test_corner_resize_keeps_the_opposite_corner(canvas, resizable_image, where, keep_aspect_ratio):
+@pytest.mark.parametrize("shift", [True, False])
+def test_corner_resize_keeps_the_opposite_corner(canvas, resizable_image, where, shift):
 
-    resizable_image.setKeepAspectRatio(keep_aspect_ratio)
     opposite = {"tl": "br", "tr": "bl", "bl": "tr", "br": "tl"}[where]
     fixed = corner(resizable_image, opposite)
     start = point(resizable_image, where)
-    drag(canvas, start, start + QtCore.QPointF(-40 if "l" in where else 40, -30 if "t" in where else 30))
-    if keep_aspect_ratio:
+    end = start + QtCore.QPointF(-40 if "l" in where else 40, -30 if "t" in where else 30)
+    (shift_drag if shift else drag)(canvas, start, end)
+    if shift:
         assert size(resizable_image).width() / size(resizable_image).height() == pytest.approx(2)
     else:
         assert size(resizable_image) == QtCore.QSizeF(140, 80)
     assert (corner(resizable_image, opposite) - fixed).manhattanLength() < 1
 
 
-@pytest.mark.parametrize("edge, keep_aspect_ratio, expected", [
+@pytest.mark.parametrize("edge, shift, expected", [
     ("r", False, (120, 50)),
     ("b", False, (100, 70)),
     ("r", True, (120, 60)),
 ])
-def test_edge_resize(canvas, resizable_image, edge, keep_aspect_ratio, expected):
+def test_edge_resize(canvas, resizable_image, edge, shift, expected):
 
-    resizable_image.setKeepAspectRatio(keep_aspect_ratio)
     start = point(resizable_image, edge)
-    drag(canvas, start, start + QtCore.QPointF(20 if edge == "r" else 0, 20 if edge == "b" else 0))
+    end = start + QtCore.QPointF(20 if edge == "r" else 0, 20 if edge == "b" else 0)
+    (shift_drag if shift else drag)(canvas, start, end)
     assert size(resizable_image) == QtCore.QSizeF(*expected)
 
 
@@ -276,6 +297,89 @@ def test_cancelled_resize_restores_the_image(canvas, resizable_image, cancel):
     assert size(resizable_image) == QtCore.QSizeF(100, 50)
 
 
+@pytest.mark.parametrize("mode", ["hand", "selection"])
+def test_shift_before_the_drag_keeps_the_aspect_ratio(canvas, resizable_image, mode):
+
+    canvas.setNavigationMode(mode)
+    start = point(resizable_image, "r")
+    shift_drag(canvas, start, start + QtCore.QPointF(20, 0))
+    assert size(resizable_image) == QtCore.QSizeF(120, 60)
+    # only while Shift is held
+    start = point(resizable_image, "r")
+    drag(canvas, start, start + QtCore.QPointF(20, 0))
+    assert size(resizable_image) == QtCore.QSizeF(140, 60)
+
+
+def test_shift_during_the_drag_updates_the_preview(canvas, resizable_image):
+
+    start = point(resizable_image, "tl")
+    fixed = corner(resizable_image, "br")
+    end = start + QtCore.QPointF(-40, 0)
+    press_and_move(canvas, start, end)
+    assert resizable_image._resize_dimensions == (140, 50)
+    # the mouse does not move
+    QTest.keyPress(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
+    assert resizable_image._resize_dimensions == (132, 66)
+    QTest.keyRelease(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
+    assert resizable_image._resize_dimensions == (140, 50)
+    QTest.keyPress(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
+    shift_mouse(canvas, QtCore.QEvent.Type.MouseButtonRelease, end)
+    QTest.keyRelease(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
+    assert size(resizable_image) == QtCore.QSizeF(132, 66)
+    assert (corner(resizable_image, "br") - fixed).manhattanLength() < 1
+
+
+def test_shift_without_moving_does_not_resize(canvas, resizable_image):
+
+    start = canvas.mapFromScene(point(resizable_image, "br"))
+    with patch.object(resizable_image, "updateDrawing") as update:
+        QTest.mousePress(canvas.viewport(), LEFT, pos=start)
+        QTest.keyClick(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
+        QTest.mouseRelease(canvas.viewport(), LEFT, pos=start)
+    assert not update.called
+    assert size(resizable_image) == QtCore.QSizeF(100, 50)
+
+
+def test_shift_after_escape_does_not_resize(canvas, resizable_image):
+
+    start = point(resizable_image, "tl")
+    end = start + QtCore.QPointF(-40, 0)
+    press_and_move(canvas, start, end)
+    QTest.keyClick(canvas.viewport(), QtCore.Qt.Key.Key_Escape)
+    QTest.keyPress(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
+    shift_mouse(canvas, QtCore.QEvent.Type.MouseMove, end)
+    shift_mouse(canvas, QtCore.QEvent.Type.MouseButtonRelease, end)
+    assert size(resizable_image) == QtCore.QSizeF(100, 50)
+    assert resizable_image.pos() == QtCore.QPointF(100, 100)
+
+
+@pytest.mark.parametrize("case", ["middle", "unselected", "locked", "adding note"])
+def test_shift_still_drags_the_view_elsewhere(canvas, resizable_image, case):
+
+    where = "" if case == "middle" else "br"
+    if case == "unselected":
+        resizable_image.setSelected(False)
+    elif case == "locked":
+        resizable_image.setLocked(True)
+    elif case == "adding note":
+        canvas._adding_note = True
+    start = point(resizable_image, where)
+    shift_mouse(canvas, QtCore.QEvent.Type.MouseButtonPress, start)
+    assert canvas._dragging
+    shift_mouse(canvas, QtCore.QEvent.Type.MouseButtonRelease, start)
+    assert not canvas._dragging
+    assert size(resizable_image) == QtCore.QSizeF(100, 50)
+
+
+def test_releasing_a_key_allows_snapping_again(canvas, resizable_image):
+
+    resizable_image.setFocus()
+    QTest.keyPress(canvas.viewport(), QtCore.Qt.Key.Key_Alt, QtCore.Qt.KeyboardModifier.AltModifier)
+    assert resizable_image._allow_snap_to_grid is False
+    QTest.keyRelease(canvas.viewport(), QtCore.Qt.Key.Key_Alt)
+    assert resizable_image._allow_snap_to_grid is True
+
+
 def test_drawing_keys_and_saving_still_work(canvas, resizable_image):
 
     resizable_image.setFocus()
@@ -288,7 +392,6 @@ def test_drawing_keys_and_saving_still_work(canvas, resizable_image):
 
 def test_size_survives_the_svg(project, resizable_image):
 
-    resizable_image.setKeepAspectRatio(False)
     resizable_image.setDimensions(300, 40)
     root = ET.fromstring(resizable_image.toSvg())
     # wrapped, otherwise the server extracts the image and loses the size
@@ -296,7 +399,6 @@ def test_size_survives_the_svg(project, resizable_image):
     assert len(root.findall(SVG_NS + "g/" + SVG_NS + "image")) == 1
     copy = ImageItem(svg=resizable_image.toSvg(), project=project)
     assert size(copy) == QtCore.QSizeF(300, 40)
-    assert copy.keepAspectRatio() is False
     # resizing again scales the original pixels
     copy.setDimensions(50, 50)
     assert ET.fromstring(copy.toSvg()).get("viewBox") == "0 0 100 50"
@@ -309,9 +411,20 @@ def test_invalid_dimensions_are_rejected(resizable_image, width, height):
         resizable_image.setDimensions(width, height)
 
 
-def test_unparsable_svg_is_still_shown(project):
+def test_svg_that_is_not_valid_xml_is_shown_but_not_resized(canvas):
 
-    assert ImageItem(svg="<svg><rect></svg>", project=project).renderer() is not None
+    # the "foo" prefix is not declared: Qt accepts it, ElementTree does not
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" foo:bar="1"><rect width="100" height="50"/></svg>'
+    image = ImageItem(svg=svg, pos=QtCore.QPointF(100, 100))
+    canvas.scene().addItem(image)
+    image.setSelected(True)
+    start = point(image, "tl")
+    with patch.object(image, "updateDrawing") as update:
+        drag(canvas, start, start + QtCore.QPointF(-40, -20))
+    assert not update.called
+    assert size(image) == QtCore.QSizeF(100, 50)
+    assert image.pos() == QtCore.QPointF(100, 100)
+    assert image.transform().isIdentity()
 
 
 def test_dialog_keeps_the_ratio_inside_the_limits(canvas):
@@ -325,4 +438,34 @@ def test_dialog_keeps_the_ratio_inside_the_limits(canvas):
     dialog.uiKeepAspectRatioCheckBox.setChecked(False)
     dialog.uiHeightSpinBox.setValue(350)
     assert dialog.dimensions() == (2, 350)
-    assert dialog.keepAspectRatio() is False
+
+
+@pytest.mark.parametrize("new_size", [None, (300, 150)])
+def test_dialog_option_does_not_change_the_image(canvas, resizable_image, new_size):
+
+    def insert(keep_aspect_ratio):
+        def accept(dialog):
+            dialog.uiKeepAspectRatioCheckBox.setChecked(keep_aspect_ratio)
+            if new_size:
+                dialog.uiWidthSpinBox.setValue(new_size[0])
+                dialog.uiHeightSpinBox.setValue(new_size[1])
+            return True
+
+        with patch.object(ImagePropertiesDialog, "exec", accept), patch.object(ImageItem, "create"):
+            canvas.addImage(resizable_image._image_path)
+        image = canvas._topology.addDrawing.call_args[0][0]
+        image.setSelected(True)
+        inserted = image.toSvg()
+        start = point(image, "r")
+        with patch.object(image, "updateDrawing"):
+            drag(canvas, start, start + QtCore.QPointF(20, 0))
+        result = inserted, image.toSvg(), size(image)
+        canvas.scene().removeItem(image)
+        return result
+
+    canvas.scene().removeItem(resizable_image)
+    width, height = new_size or (100, 50)
+    assert insert(True) == insert(False)
+    assert insert(True)[2] == QtCore.QSizeF(width + 20, height)
+    if not new_size:
+        assert insert(False)[0] == resizable_image.toSvg()
