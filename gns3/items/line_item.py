@@ -147,18 +147,19 @@ class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
 
         self.update()
         if self._edge:
-            scenePos = event.scenePos()
+            # same as the scene position outside of a container
+            position = self.mapToParent(self.mapFromScene(event.scenePos()))
             if self._edge == "left" or self._edge == "bottom":
-                diff_x = self.x() - scenePos.x()
-                diff_y = self.y() - scenePos.y()
-                self.setPos(scenePos.x(), scenePos.y())
+                diff_x = self.x() - position.x()
+                diff_y = self.y() - position.y()
+                self.setPos(position.x(), position.y())
                 self.setLine(
                     0,
                     0,
                     self.line().x2() + diff_x,
                     self.line().y2() + diff_y)
             elif self._edge == "right" or self._edge == "top":
-                pos = self.mapFromScene(scenePos)
+                pos = self.mapFromScene(event.scenePos())
                 self.setLine(
                     0,
                     0,
