@@ -170,14 +170,14 @@ class DrawingItem:
             return True
         # The server returns the position it was given: snapping it to the
         # grid again would move a resized drawing away from its other side
-        self._setPosWithoutSnapping(QtCore.QPointF(result["x"], result["y"]))
+        self.setPosWithoutSnapping(QtCore.QPointF(result["x"], result["y"]))
         self.setZValue(result["z"])
         self.setLocked(result["locked"])
         self.setRotation(result["rotation"])
         if "svg" in result:
             self.fromSvg(result["svg"])
 
-    def _setPosWithoutSnapping(self, position):
+    def setPosWithoutSnapping(self, position):
         """
         Moves the drawing without snapping it to the grid.
 
@@ -190,6 +190,22 @@ class DrawingItem:
             self.setPos(position)
         finally:
             self._allow_snap_to_grid = allowed
+
+    def rotateAroundCenter(self, rotation):
+        """
+        Rotates the drawing, its center stays where it is.
+
+        Qt and the saved projects rotate a drawing around its top left corner,
+        so the position is changed instead of the rotation origin: the drawings
+        that are already rotated do not move.
+
+        :param rotation: new rotation
+        """
+
+        center = self.boundingRect().center()
+        before = self.mapToParent(center)
+        self.setRotation(rotation)
+        self.setPosWithoutSnapping(self.pos() + before - self.mapToParent(center))
 
     def _viewScale(self):
         """
@@ -214,14 +230,14 @@ class DrawingItem:
         if key in (QtCore.Qt.Key.Key_P, QtCore.Qt.Key.Key_Plus, QtCore.Qt.Key.Key_Equal) and modifiers & QtCore.Qt.KeyboardModifier.AltModifier \
                 or key == QtCore.Qt.Key.Key_Plus and modifiers & QtCore.Qt.KeyboardModifier.AltModifier and modifiers & QtCore.Qt.KeyboardModifier.KeypadModifier:
             if self.rotation() == 0:
-                self.setRotation(359)
+                self.rotateAroundCenter(359)
             else:
-                self.setRotation(self.rotation() - 1)
+                self.rotateAroundCenter(self.rotation() - 1)
             return True
         elif key in (QtCore.Qt.Key.Key_M, QtCore.Qt.Key.Key_Minus) and modifiers & QtCore.Qt.KeyboardModifier.AltModifier \
                 or key == QtCore.Qt.Key.Key_Minus and modifiers & QtCore.Qt.KeyboardModifier.AltModifier and modifiers & QtCore.Qt.KeyboardModifier.KeypadModifier:
             if self.rotation() < 360.0:
-                self.setRotation(self.rotation() + 1)
+                self.rotateAroundCenter(self.rotation() + 1)
                 return True
         elif modifiers & QtCore.Qt.KeyboardModifier.AltModifier:
             self._allow_snap_to_grid = False
@@ -250,8 +266,8 @@ class DrawingItem:
     def __json__(self):
         data = {
             "drawing_id": self._id,
-            "x": int(self.pos().x()),
-            "y": int(self.pos().y()),
+            "x": round(self.pos().x()),
+            "y": round(self.pos().y()),
             "z": int(self.zValue()),
             "locked": self._locked,
             "rotation": int(self.rotation())

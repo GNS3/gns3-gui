@@ -51,6 +51,7 @@ class StyleEditorDialog(QtWidgets.QDialog, Ui_StyleEditorDialog):
             size_policy.setHorizontalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
             size_policy.setHorizontalStretch(1)
             button.setSizePolicy(size_policy)
+        self.uiRotationSpinBox.setMinimum(-359)  # like the server
         self.uiWidthSpinBox.setRange(1, 1000000)
         self.uiHeightSpinBox.setRange(1, 1000000)
         self.uiColorPushButton.clicked.connect(self._setColorSlot)
@@ -257,7 +258,7 @@ class StyleEditorDialog(QtWidgets.QDialog, Ui_StyleEditorDialog):
         """
 
         for item in self._editedItems():
-            item.setRotation(rotation)
+            item.rotateAroundCenter(rotation)
 
     @staticmethod
     def _itemStyle(item):
@@ -268,7 +269,7 @@ class StyleEditorDialog(QtWidgets.QDialog, Ui_StyleEditorDialog):
         :returns: list of (method, arguments) to call to get this style back
         """
 
-        style = [(item.setPen, (item.pen(),)), (item.setRotation, (item.rotation(),))]
+        style = [(item.setPen, (item.pen(),)), (item.setRotation, (item.rotation(),)), (item.setPosWithoutSnapping, (item.pos(),))]
         if isinstance(item, ShapeItem):
             style.append((item.setBrush, (item.brush(),)))
             style.append((item.setWidthAndHeight, (item.rect().width(), item.rect().height())))

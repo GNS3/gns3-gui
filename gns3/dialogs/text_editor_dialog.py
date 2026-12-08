@@ -21,6 +21,7 @@ Text editor to edit Note items.
 
 from ..qt import QtCore, QtWidgets, qslot, sip_is_deleted
 from ..ui.text_editor_dialog_ui import Ui_TextEditorDialog
+from ..items.drawing_item import DrawingItem
 
 
 class TextEditorDialog(QtWidgets.QDialog, Ui_TextEditorDialog):
@@ -104,7 +105,10 @@ class TextEditorDialog(QtWidgets.QDialog, Ui_TextEditorDialog):
             if self.uiApplyColorToAllItemsCheckBox.isChecked():
                 item.setDefaultTextColor(self._color)
             if self.uiApplyRotationToAllItemsCheckBox.isChecked():
-                item.setRotation(self.uiRotationSpinBox.value())
+                if isinstance(item, DrawingItem):
+                    item.rotateAroundCenter(self.uiRotationSpinBox.value())
+                else:
+                    item.setRotation(self.uiRotationSpinBox.value())
             if item.editable() and self.uiApplyTextToAllItemsCheckBox.isChecked():
                 item.setPlainText(self.uiPlainTextEdit.toPlainText())
 

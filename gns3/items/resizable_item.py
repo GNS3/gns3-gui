@@ -350,4 +350,4 @@ class ResizableItem(DrawingItem):
         """
 
         parent = self.parentItem()
-        self._setPosWithoutSnapping(parent.mapFromScene(position) if parent else position)
+        self.setPosWithoutSnapping(parent.mapFromScene(position) if parent else position)

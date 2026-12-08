@@ -7,6 +7,7 @@ from PyQt6.QtTest import QTest
 
 from gns3.dialogs.style_editor_dialog import StyleEditorDialog
 from gns3.dialogs.style_editor_dialog_link import StyleEditorDialogLink
+from gns3.dialogs.text_editor_dialog import TextEditorDialog
 from gns3.graphics_view import GraphicsView
 from gns3.items.ellipse_item import EllipseItem
 from gns3.items.image_item import ImageItem
@@ -633,3 +634,46 @@ def test_default_border_is_thin(canvas, kind):
     item, = drawings(canvas)
     assert item.pen().width() == 1
     assert TOOLS[kind][1](svg=item.toSvg()).pen().width() == 1
+
+
+@pytest.mark.parametrize("kind", ["rect", "ellipse", "line", "text"])
+@pytest.mark.parametrize("snap", [False, True])
+def test_rotate_around_the_center(canvas, kind, snap):
+    if kind == "text":
+        item = canvas.createDrawingItem("text", 0, 0, 1, svg='<svg width="80" height="40"><text>hello</text></svg>')
+    else:
+        item = add(canvas, kind)
+    item.setPos(13, 7)
+    dialog = (TextEditorDialog if kind == "text" else StyleEditorDialog)(canvas, [item])
+    canvas._main_window.uiSnapToGridAction.isChecked.return_value = snap
+
+    def center():
+        return item.mapToScene(item.boundingRect().center())
+
+    before = center()
+    for rotation in (30, 90, 200, -45, 360):
+        dialog.uiRotationSpinBox.setValue(rotation)
+        if kind == "text":
+            dialog._applyPreferencesSlot()
+        assert item.rotation() == rotation
+        assert (center() - before).manhattanLength() < 1e-6
+    for _ in range(100):
+        item.handleKeyPressEvent(QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_P, QtCore.Qt.KeyboardModifier.AltModifier))
+    assert item.rotation() == 260 and (center() - before).manhattanLength() < 1e-6
+    # the server only has whole pixels
+    data = item.__json__()
+    item.updateDrawingCallback(data)
+    assert abs(center().x() - before.x()) <= 0.5 and abs(center().y() - before.y()) <= 0.5
+    if kind != "text":
+        dialog.reject()
+        assert item.rotation() == 0 and item.pos() == QtCore.QPointF(13, 7)
+
+
+def test_saved_rotation_does_not_move_a_drawing(canvas):
+    item = canvas.createDrawingItem("rect", 10, 20, 1, rotation=30, drawing_id="1", svg='<svg width="80" height="40"><rect/></svg>')
+    assert item.pos() == QtCore.QPointF(10, 20) and item.rotation() == 30
+    # opening the style editor and changing something else neither
+    dialog = StyleEditorDialog(canvas, [item])
+    dialog.uiBorderWidthSpinBox.setValue(4)
+    dialog.accept()
+    assert item.pos() == QtCore.QPointF(10, 20)
