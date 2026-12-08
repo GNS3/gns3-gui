@@ -405,6 +405,14 @@ def test_another_button_does_not_end_the_resize(canvas, resizable_image, button)
     assert resizable_image.transform().isIdentity()
 
 
+def test_drawing_keys_are_ignored_during_a_resize(canvas, resizable_image):
+
+    start = point(resizable_image, "tl")
+    press_and_move(canvas, start, start + QtCore.QPointF(-40, -20))
+    QTest.keyClick(canvas.viewport(), QtCore.Qt.Key.Key_P, QtCore.Qt.KeyboardModifier.AltModifier)
+    assert resizable_image.rotation() == 0
+
+
 def test_drawing_keys_and_saving_still_work(canvas, resizable_image):
 
     resizable_image.setFocus()

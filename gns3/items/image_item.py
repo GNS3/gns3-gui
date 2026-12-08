@@ -338,9 +338,11 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
 
     def keyPressEvent(self, event):
 
-        if self._resize_edge and event.key() == QtCore.Qt.Key.Key_Escape:
-            self._cancelResize()
-            self._resize_cancelled = True
+        if self._resize_edge:
+            # The other drawing keys would rotate the image during the resize
+            if event.key() == QtCore.Qt.Key.Key_Escape:
+                self._cancelResize()
+                self._resize_cancelled = True
             event.accept()
             return
         # Qt finds the Qt method first; the drawing keys are in DrawingItem
