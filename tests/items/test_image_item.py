@@ -427,17 +427,87 @@ def test_svg_that_is_not_valid_xml_is_shown_but_not_resized(canvas):
     assert image.transform().isIdentity()
 
 
-def test_dialog_keeps_the_ratio_inside_the_limits(canvas):
+def test_dialog_updates_the_other_field(canvas):
 
     dialog = ImagePropertiesDialog(canvas, 100, 50)
     dialog.uiWidthSpinBox.setValue(400)
     assert dialog.dimensions() == (400, 200)
-    # the height cannot go below 1, so the width stops at 2
+    dialog.uiHeightSpinBox.setValue(1000000)
+    assert dialog.dimensions() == (1000000, 1000000)
     dialog.uiWidthSpinBox.setValue(1)
-    assert dialog.dimensions() == (2, 1)
+    assert dialog.dimensions() == (1, 1)
     dialog.uiKeepAspectRatioCheckBox.setChecked(False)
     dialog.uiHeightSpinBox.setValue(350)
-    assert dialog.dimensions() == (2, 350)
+    assert dialog.dimensions() == (1, 350)
+
+
+@pytest.mark.parametrize("field, text, expected", [
+    ("uiWidthSpinBox", "1000", (1000, 562)),
+    ("uiWidthSpinBox", "150", (150, 84)),
+    ("uiHeightSpinBox", "1000", (1778, 1000)),
+])
+def test_dialog_does_not_change_the_field_being_typed(canvas, field, text, expected):
+
+    dialog = ImagePropertiesDialog(canvas, 1920, 1080)
+    spin_box = getattr(dialog, field)
+    spin_box.selectAll()
+    QTest.keyClicks(spin_box, text)
+    assert dialog.dimensions() == expected
+
+
+def insert_image(canvas, path, use_dialog):
+    with patch.object(ImagePropertiesDialog, "exec", use_dialog), patch.object(ImageItem, "create"):
+        canvas.addImage(path)
+
+
+@pytest.mark.parametrize("snap", [False, True])
+@pytest.mark.parametrize("accepted", [False, True])
+def test_dialog_previews_the_image(canvas, resizable_image, accepted, snap):
+
+    canvas._main_window.uiSnapToGridAction.isChecked.return_value = snap
+    canvas.scene().removeItem(resizable_image)
+    shown = []
+
+    def use_dialog(dialog):
+        image, = [item for item in canvas.scene().items() if isinstance(item, ImageItem)]
+        shown.append(image.sceneBoundingRect())
+        dialog.uiWidthSpinBox.setValue(400)
+        shown.append(image.sceneBoundingRect())
+        return accepted
+
+    insert_image(canvas, resizable_image._image_path, use_dialog)
+    assert [rect.size() for rect in shown] == [QtCore.QSizeF(100, 50), QtCore.QSizeF(400, 200)]
+    images = [item for item in canvas.scene().items() if isinstance(item, ImageItem)]
+    assert len(images) == accepted == canvas._topology.addDrawing.call_count
+    if accepted:
+        # the image does not move or change size when the dialog closes
+        assert images[0].sceneBoundingRect() == shown[-1]
+        assert size(images[0]) == QtCore.QSizeF(400, 200)
+        assert images[0].transform().isIdentity()
+
+
+def test_preview_is_visible_after_moving_the_view(canvas, resizable_image):
+
+    canvas.scene().setSceneRect(-5000, -5000, 10000, 10000)
+    canvas.centerOn(3000, 2000)
+    insert_image(canvas, resizable_image._image_path, lambda dialog: True)
+    image = canvas._topology.addDrawing.call_args[0][0]
+    visible = canvas.mapToScene(canvas.viewport().rect()).boundingRect()
+    assert visible.contains(image.sceneBoundingRect().center())
+    assert (image.sceneBoundingRect().center() - visible.center()).manhattanLength() <= 2
+
+
+def test_project_closed_during_the_dialog(canvas, resizable_image):
+
+    path = resizable_image._image_path
+
+    def use_dialog(dialog):
+        canvas.scene().clear()
+        dialog.uiWidthSpinBox.setValue(400)
+        return True
+
+    insert_image(canvas, path, use_dialog)
+    assert not canvas._topology.addDrawing.called
 
 
 @pytest.mark.parametrize("new_size", [None, (300, 150)])
@@ -451,8 +521,7 @@ def test_dialog_option_does_not_change_the_image(canvas, resizable_image, new_si
                 dialog.uiHeightSpinBox.setValue(new_size[1])
             return True
 
-        with patch.object(ImagePropertiesDialog, "exec", accept), patch.object(ImageItem, "create"):
-            canvas.addImage(resizable_image._image_path)
+        insert_image(canvas, resizable_image._image_path, accept)
         image = canvas._topology.addDrawing.call_args[0][0]
         image.setSelected(True)
         inserted = image.toSvg()

@@ -332,19 +332,39 @@ class GraphicsView(QtWidgets.QGraphicsView):
             QtWidgets.QMessageBox.critical(self, "Image", "Could not read the image size from {}".format(image_path))
             return
 
-        image_dialog = ImagePropertiesDialog(self, size.width(), size.height())
-        image_dialog.show()
-        if not image_dialog.exec():
-            return
-        width, height = image_dialog.dimensions()
-        if (width, height) != (size.width(), size.height()):
-            # keep the image centered where it would have been
-            center = image_item.mapToScene(image_item.boundingRect().center())
-            image_item.setDimensions(width, height)
-            image_item.setPos(image_item.pos() + center - image_item.mapToScene(image_item.boundingRect().center()))
+        # Centered on the scene, or on what is visible if the preview could not be seen there
+        center = image_item.sceneBoundingRect().center()
+        visible = self.mapToScene(self.viewport().rect()).boundingRect()
+        if not visible.contains(center):
+            center = QtCore.QPointF(visible.center().toPoint())
 
-        image_item.create()
+        def preview(width, height):
+            # the scene is cleared if the project is closed while the dialog is open
+            if not sip.isdeleted(image_item):
+                image_item.setTransform(QtGui.QTransform.fromScale(width / size.width(), height / size.height()))
+                image_item.setPos(center - QtCore.QPointF(width / 2, height / 2))
+
+        preview(size.width(), size.height())
         self.scene().addItem(image_item)
+
+        image_dialog = ImagePropertiesDialog(self, size.width(), size.height())
+        image_dialog.dimensionsChanged.connect(preview)
+        # in a corner, the middle of the view is where the image is
+        image_dialog.move(self.viewport().mapToGlobal(QtCore.QPoint(10, 10)))
+        image_dialog.show()
+        accepted = image_dialog.exec()
+        if sip.isdeleted(image_item):
+            return
+        if not accepted:
+            self.scene().removeItem(image_item)
+            return
+
+        width, height = image_dialog.dimensions()
+        preview(width, height)
+        image_item.setTransform(QtGui.QTransform())
+        if (width, height) != (size.width(), size.height()):
+            image_item.setDimensions(width, height)
+        image_item.create()
         self._topology.addDrawing(image_item)
 
     def addLogo(self, logo_path, logo_url):

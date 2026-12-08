@@ -33,6 +33,9 @@ class ImagePropertiesDialog(QtWidgets.QDialog, Ui_uiImagePropertiesDialog):
     :param height: image height
     """
 
+    # new width and height
+    dimensionsChanged = QtCore.Signal(int, int)
+
     def __init__(self, parent, width, height):
 
         super().__init__(parent)
@@ -52,18 +55,9 @@ class ImagePropertiesDialog(QtWidgets.QDialog, Ui_uiImagePropertiesDialog):
         :param value: new width
         """
 
-        if not self.uiKeepAspectRatioCheckBox.isChecked():
-            return
-
-        # keep both values inside their range without breaking the ratio
-        width = max(self.uiWidthSpinBox.minimum(), self.uiHeightSpinBox.minimum() * self._ratio,
-                    min(value, self.uiWidthSpinBox.maximum(), self.uiHeightSpinBox.maximum() * self._ratio))
-        width_blocker = QtCore.QSignalBlocker(self.uiWidthSpinBox)
-        height_blocker = QtCore.QSignalBlocker(self.uiHeightSpinBox)
-        self.uiWidthSpinBox.setValue(round(width))
-        self.uiHeightSpinBox.setValue(max(1, round(width / self._ratio)))
-        width_blocker.unblock()
-        height_blocker.unblock()
+        if self.uiKeepAspectRatioCheckBox.isChecked():
+            self._updateOtherSpinBox(self.uiHeightSpinBox, value / self._ratio)
+        self.dimensionsChanged.emit(*self.dimensions())
 
     def _heightSpinBoxValueChangedSlot(self, value):
         """
@@ -74,7 +68,21 @@ class ImagePropertiesDialog(QtWidgets.QDialog, Ui_uiImagePropertiesDialog):
         """
 
         if self.uiKeepAspectRatioCheckBox.isChecked():
-            self._widthSpinBoxValueChangedSlot(value * self._ratio)
+            self._updateOtherSpinBox(self.uiWidthSpinBox, value * self._ratio)
+        self.dimensionsChanged.emit(*self.dimensions())
+
+    def _updateOtherSpinBox(self, spin_box, value):
+        """
+        Updates the field that is not being edited. The edited one is never
+        changed, it would replace what the user is typing.
+
+        :param spin_box: QSpinBox instance
+        :param value: new value
+        """
+
+        blocker = QtCore.QSignalBlocker(spin_box)
+        spin_box.setValue(round(min(value, spin_box.maximum())))
+        blocker.unblock()
 
     def dimensions(self):
         """
