@@ -27,6 +27,7 @@ from ..packet_capture import PacketCapture
 from ..dialogs.filter_dialog import FilterDialog
 from ..dialogs.style_editor_dialog_link import StyleEditorDialogLink
 from ..utils.get_icon import get_icon
+from .utils import sceneZValue
 
 
 class SvgIconItem(QtSvgWidgets.QGraphicsSvgItem):
@@ -443,7 +444,7 @@ class LinkItem(QtWidgets.QGraphicsPathItem):
 
         # links must always be below node items on the scene
         if not self._adding_flag:
-            min_zvalue = min([self._source_item.zValue(), self._destination_item.zValue()])
+            min_zvalue = min([sceneZValue(self._source_item), sceneZValue(self._destination_item)])
             self.setZValue(min_zvalue - 0.5)
 
         self.prepareGeometryChange()
@@ -472,6 +473,45 @@ class LinkItem(QtWidgets.QGraphicsPathItem):
             offset = QtCore.QPointF((self.dxrot * (multilink * 5)) / self.length, (self.dyrot * (multilink * 5)) / self.length)
             self.source = QtCore.QPointF(self.source + offset)
             self.destination = QtCore.QPointF(self.destination + offset)
+
+    def _coveredArea(self):
+        """
+        Returns the area of the source and destination nodes that are inside a
+        container.
+
+        Qt draws the content of a container with it, below the links. Nothing
+        is drawn there, so the links are still below the nodes they connect.
+
+        :returns: QPainterPath instance
+        """
+
+        path = QtGui.QPainterPath()
+        if not self._adding_flag:
+            for item in (self._source_item, self._destination_item):
+                if item.parentItem():
+                    path.addPolygon(self.mapFromItem(item, item.boundingRect()))
+                    path.closeSubpath()
+        return path
+
+    def _paintPath(self, painter, option, widget):
+        """
+        Draws the line of the link.
+
+        :param painter: QPainter instance
+        :param option: QStyleOptionGraphicsItem instance
+        :param widget: QWidget instance
+        """
+
+        covered = self._coveredArea()
+        if covered.isEmpty():
+            QtWidgets.QGraphicsPathItem.paint(self, painter, option, widget)
+            return
+        visible = QtGui.QPainterPath()
+        visible.addRect(self.boundingRect())
+        painter.save()
+        painter.setClipPath(visible.subtracted(covered), QtCore.Qt.ClipOperation.IntersectClip)
+        QtWidgets.QGraphicsPathItem.paint(self, painter, option, widget)
+        painter.restore()
 
     def _computeMultiLink(self):
         # Multi-link management
