@@ -582,6 +582,7 @@ class Project(QtCore.QObject):
         topo = Topology.instance()
         for drawing in result:
             topo.createDrawing(drawing)
+        topo.restoreContainers()
         self.project_loaded_signal.emit()
 
     def close(self, local_server_shutdown=False):
@@ -736,6 +737,7 @@ class Project(QtCore.QObject):
             drawing = Topology.instance().getDrawingFromUuid(result["event"]["drawing_id"])
             if drawing is None:
                 Topology.instance().createDrawing(result["event"])
+                Topology.instance().restoreContainers(later=True)
         elif result["action"] == "drawing.updated":
             drawing = Topology.instance().getDrawingFromUuid(result["event"]["drawing_id"])
             if drawing is not None:

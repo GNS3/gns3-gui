@@ -43,6 +43,7 @@ from .dialogs.image_dialog import ImageDialog
 from .dialogs.setup_wizard import SetupWizard
 from .settings import GENERAL_SETTINGS
 from .items.node_item import NodeItem
+from .items.container_item import itemReference
 from .items.link_item import LinkItem, SvgIconItem
 from .items.shape_item import ShapeItem
 from .items.label_item import LabelItem
@@ -85,6 +86,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
 
         self.setupUi(self)
         self._setupNavigationActions()
+        self._setupContainerActions()
         self.setUnifiedTitleAndToolBarOnMac(True)
 
         # This widgets will be disabled when you have no project loaded
@@ -400,7 +402,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
                         item.setLocked(True)
                     elif not self.uiLockAllAction.isChecked() and item.locked():
                         item.setLocked(False)
-                    if item.parentItem() is None:
+                    if item.parentItem() is None or itemReference(item):
                         item.updateNode()
                     item.update()
 
@@ -771,6 +773,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         scene = self.uiGraphicsView.scene()
         for item in scene.items():
             item.setSelected(True)
+        self.uiGraphicsView.containers().updateSelection()
 
     def _selectNoneActionSlot(self):
         """
@@ -1201,6 +1204,29 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
                 lambda current, mode=mode, action=action: action.setChecked(current == mode))
             setattr(self, action.objectName(), action)
         self.uiGraphicsView.setNavigationMode("hand")
+
+    def _setupContainerActions(self):
+        """
+        Adds the actions to create and unpack containers.
+
+        The icon comes from the GUI style (see Style), like the other toolbar actions.
+        """
+
+        containers = self.uiGraphicsView.containers()
+        self.uiCreateContainerAction = QtGui.QAction("Create container", self)
+        self.uiCreateContainerAction.setObjectName("uiCreateContainerAction")
+        self.uiCreateContainerAction.setShortcut(QtGui.QKeySequence("Ctrl+G"))
+        self.uiCreateContainerAction.setToolTip("Put the selected items in a container")
+        self.uiCreateContainerAction.setStatusTip("Put the selected items in a container")
+        self.uiCreateContainerAction.triggered.connect(lambda: containers.createFromSelection())
+        self.uiUnpackContainerAction = QtGui.QAction("Unpack container", self)
+        self.uiUnpackContainerAction.setObjectName("uiUnpackContainerAction")
+        self.uiUnpackContainerAction.setShortcut(QtGui.QKeySequence("Ctrl+Shift+G"))
+        self.uiUnpackContainerAction.setStatusTip("Delete the selected containers and keep their content")
+        self.uiUnpackContainerAction.triggered.connect(lambda: containers.unpack())
+        self.uiAnnotateMenu.addAction(self.uiCreateContainerAction)
+        self.uiAnnotateMenu.addAction(self.uiUnpackContainerAction)
+        self.uiAnnotationToolBar.addAction(self.uiCreateContainerAction)
 
     def keyPressEvent(self, event):
         """

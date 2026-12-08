@@ -24,6 +24,7 @@ from ..qt import sip
 from ..qt import QtCore, QtGui, QtWidgets, QtSvgWidgets, qslot
 from ..qt.qimage_svg_renderer import QImageSvgRenderer
 from .label_item import LabelItem
+from .utils import sceneZValue, setContainer, setPosWithoutSnapping
 from ..symbol import Symbol
 from ..controller import Controller
 
@@ -168,8 +169,8 @@ class NodeItem(QtSvgWidgets.QGraphicsSvgItem):
 
     def setPos(self, *args):
         super().setPos(*args)
-        self._node.setSettingValue("x", int(self.x()))
-        self._node.setSettingValue("y", int(self.y()))
+        self._node.setSettingValue("x", int(self.scenePos().x()))
+        self._node.setSettingValue("y", int(self.scenePos().y()))
 
     @qslot
     def addLink(self, link_item, *args):
@@ -223,7 +224,8 @@ class NodeItem(QtSvgWidgets.QGraphicsSvgItem):
         :param base_node_id: base node identifier (integer)
         """
 
-        self.setPos(QtCore.QPointF(self._node.x(), self._node.y()))
+        if not self.parentItem():
+            self.setPos(QtCore.QPointF(self._node.x(), self._node.y()))
         self.setSymbol(self._node.symbol())
         self.update()
 
@@ -265,8 +267,10 @@ class NodeItem(QtSvgWidgets.QGraphicsSvgItem):
         """
 
         self.setSymbol(self._node.settings().get("symbol"))
-        self.setPos(self._node.settings().get("x", 0), self._node.settings().get("y", 0))
-        self.setZValue(self._node.settings().get("z", 0))
+        if not self._main_window.uiGraphicsView.containers().isDragging(self):
+            position = QtCore.QPointF(self._node.settings().get("x", 0), self._node.settings().get("y", 0))
+            setPosWithoutSnapping(self, position, saved=True)
+        self.setZValue(self._node.settings().get("z", 0) - (sceneZValue(self.parentItem()) if self.parentItem() else 0))
         self.setLocked(self._node.settings().get("locked", False))
         self._updateLabel()
 
@@ -284,8 +288,13 @@ class NodeItem(QtSvgWidgets.QGraphicsSvgItem):
 
         if not self.scene():
             return
+        container = self.parentItem()
+        if container:
+            setContainer(self, None)
         if self in self.scene().items():
             self.scene().removeItem(self)
+        if container:
+            container.updateDrawing()
 
     @qslot
     def serverErrorSlot(self, base_node_id, message, *args):
@@ -473,10 +482,14 @@ class NodeItem(QtSvgWidgets.QGraphicsSvgItem):
         if change == QtWidgets.QGraphicsItem.GraphicsItemChange.ItemPositionChange and self._main_window.uiSnapToGridAction.isChecked() \
                 and self._allow_snap_to_grid:
             grid_size = self._main_window.uiGraphicsView.nodeGridSize()
-            mid_x = self.boundingRect().width() / 2
+            # the grid is the one of the scene, not of the container
+            origin = self.parentItem().scenePos() if self.parentItem() else QtCore.QPointF()
+            mid_x = origin.x() + self.boundingRect().width() / 2
             value.setX((grid_size * round((value.x() + mid_x) / grid_size)) - mid_x)
-            mid_y = self.boundingRect().height() / 2
+            mid_y = origin.y() + self.boundingRect().height() / 2
             value.setY((grid_size * round((value.y() + mid_y) / grid_size)) - mid_y)
+        elif change == QtWidgets.QGraphicsItem.GraphicsItemChange.ItemPositionChange and self.parentItem() and self._allow_snap_to_grid:
+            value = self._main_window.uiGraphicsView.containers().snapToCenter(self, value)
 
         # dynamically change the renderer when this node item is selected/unselected.
         if change == QtWidgets.QGraphicsItem.GraphicsItemChange.ItemSelectedChange:
