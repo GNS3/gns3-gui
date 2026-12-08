@@ -1,5 +1,25 @@
 # CHANGELOG.md
 
+## 3.1.0a8 08/12/2026
+
+<!-- Release notes generated using configuration in .github/release.yml at 3.1 -->
+## What's Changed
+### New Features
+* feat: zoom towards the mouse cursor with Ctrl+wheel by @redlintles in [#3865](https://github.com/GNS3/gns3-gui/pull/3865)
+* feat(preferences): support directory accounts and lock LDAP password updates by @dennispapa77 in [#3864](https://github.com/GNS3/gns3-gui/pull/3864)
+* feat: add a hand navigation mode for panning the canvas with the left button by @redlintles in [#3868](https://github.com/GNS3/gns3-gui/pull/3868)
+* feat(appliance): support registry version 9 and add corresponding JSON schema by @grossmj in [#3891](https://github.com/GNS3/gns3-gui/pull/3891)
+* feat: resize imported images from their edges and corners by @redlintles in [#3874](https://github.com/GNS3/gns3-gui/pull/3874)
+### Bug Fixes
+* fix: update URLs to use HTTPS for improved security by @grossmj in [#3873](https://github.com/GNS3/gns3-gui/pull/3873)
+* fix: refactor symbol rendering logic and add SVG validation by @grossmj in [#3877](https://github.com/GNS3/gns3-gui/pull/3877)
+* fix: migrate crash_report to the sentry-sdk 3.x scope API by @grossmj in [#3889](https://github.com/GNS3/gns3-gui/pull/3889)
+* fix(filter_dialog): improve parameter handling and validation in filter dialog by @grossmj in [#3892](https://github.com/GNS3/gns3-gui/pull/3892)
+## New Contributors
+* @redlintles made their first contribution in [#3865](https://github.com/GNS3/gns3-gui/pull/3865)
+* @dennispapa77 made their first contribution in [#3864](https://github.com/GNS3/gns3-gui/pull/3864)
+**Full Changelog**: https://github.com/GNS3/gns3-gui/compare/v3.1.0a7...v3.1.0a8
+
 ## 3.1.0a7 21/10/2026
 
 * Import config.zip into the node working directory instead of the global image directory. Ref #3718
