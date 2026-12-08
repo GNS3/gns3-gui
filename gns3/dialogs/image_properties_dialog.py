@@ -80,9 +80,9 @@ class ImagePropertiesDialog(QtWidgets.QDialog, Ui_uiImagePropertiesDialog):
         :param value: new value
         """
 
-        blocker = QtCore.QSignalBlocker(spin_box)
+        spin_box.blockSignals(True)
         spin_box.setValue(round(min(value, spin_box.maximum())))
-        blocker.unblock()
+        spin_box.blockSignals(False)
 
     def dimensions(self):
         """

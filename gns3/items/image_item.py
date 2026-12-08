@@ -180,6 +180,11 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         return vertical + horizontal or None
 
     def hoverMoveEvent(self, event):
+        """
+        Handles all hover move events.
+
+        :param event: QGraphicsSceneHoverEvent instance
+        """
 
         edge = self.resizeEdgeAt(event.pos())
         if edge in ("tl", "br"):
@@ -196,11 +201,21 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         super().hoverMoveEvent(event)
 
     def hoverLeaveEvent(self, event):
+        """
+        Handles all hover leave events.
+
+        :param event: QGraphicsSceneHoverEvent instance
+        """
 
         self.unsetCursor()
         super().hoverLeaveEvent(event)
 
     def mousePressEvent(self, event):
+        """
+        Handles all mouse press events.
+
+        :param event: QGraphicsSceneMouseEvent instance
+        """
 
         if self._resize_edge or self._resize_cancelled:
             # Another button during a resize
@@ -220,6 +235,11 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        """
+        Handles all mouse move events.
+
+        :param event: QGraphicsSceneMouseEvent instance
+        """
 
         if self._resize_cancelled:
             # Escape cancelled the resize: ignore the rest of this drag
@@ -290,6 +310,11 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         self._setScenePosition(start_position + movement)
 
     def mouseReleaseEvent(self, event):
+        """
+        Handles all mouse release events.
+
+        :param event: QGraphicsSceneMouseEvent instance
+        """
 
         if (self._resize_edge or self._resize_cancelled) and event.button() != QtCore.Qt.MouseButton.LeftButton:
             # Only the left button ends the resize
@@ -305,7 +330,8 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
             return
 
         position = self.scenePos()
-        self.setTransform(self._resize_data[1])
+        original_transform = self._resize_data[1]
+        self.setTransform(original_transform)
         if self._resize_dimensions is not None:
             try:
                 self.setDimensions(*self._resize_dimensions)
@@ -337,6 +363,11 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         self._resize_dimensions = None
 
     def keyPressEvent(self, event):
+        """
+        Handles all key press events.
+
+        :param event: QKeyEvent instance
+        """
 
         if self._resize_edge:
             # The other drawing keys would rotate the image during the resize
