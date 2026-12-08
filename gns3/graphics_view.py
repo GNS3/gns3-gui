@@ -126,7 +126,6 @@ class GraphicsView(QtWidgets.QGraphicsView):
         # set the custom flags for this view
         self.setDragMode(QtWidgets.QGraphicsView.DragMode.RubberBandDrag)
         self.setCursor(QtCore.Qt.CursorShape.OpenHandCursor)
-        self.setMouseTracking(True)
         self.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         self.setTransformationAnchor(QtWidgets.QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QtWidgets.QGraphicsView.ViewportAnchor.AnchorViewCenter)
@@ -539,6 +538,10 @@ class GraphicsView(QtWidgets.QGraphicsView):
         return self._navigation_mode
 
     def _restoreNavigationCursor(self):
+        if self._isDrawing():
+            # the view was moved while drawing
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+            return
         self.setCursor(QtCore.Qt.CursorShape.OpenHandCursor if self._navigation_mode == "hand"
                        else QtCore.Qt.CursorShape.ArrowCursor)
 
@@ -617,7 +620,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         pen.setCosmetic(True)
         self._drawing_preview.setPen(pen)
         self._drawing_preview.setZValue(1000000)  # above all the items
-        self._drawing_origin = position, self._drawingPoint(position)
+        self._drawing_origin = self.mapToScene(position), self._drawingPoint(position)
         self._updateDrawing(position)
         self.scene().addItem(self._drawing_preview)
 
@@ -643,7 +646,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
 
         start, origin = self._drawing_origin
         end = self._drawingPoint(position)
-        if (position - start).manhattanLength() < QtWidgets.QApplication.startDragDistance():
+        if (position - self.mapFromScene(start)).manhattanLength() < QtWidgets.QApplication.startDragDistance():
             return  # this was a click, the next one is the other end
         if self._adding_line:
             if origin == end:

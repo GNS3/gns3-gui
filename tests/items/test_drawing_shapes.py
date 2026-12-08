@@ -229,11 +229,13 @@ def test_resize_shape(canvas, kind, rotation, locked, edge, size):
     drag(canvas, canvas.mapFromScene(item.mapToScene(grabbed)), canvas.mapFromScene(item.mapToScene(grabbed + QtCore.QPointF(10, 10))))
     if locked:
         assert item.rect() == rect and item.pos() == QtCore.QPointF()
-        item.updateDrawing.assert_not_called()
         return
     assert (item.rect().width(), item.rect().height()) == size
     opposite = {"left": item.rect().bottomRight(), "top": item.rect().bottomRight()}.get(edge, item.rect().topLeft())
     assert (item.mapToScene(opposite) - fixed).manhattanLength() < 1e-6
+    # a single request, when the resize is over
+    item.updateDrawing.assert_not_called()
+    item.setSelected(False)
     item.updateDrawing.assert_called_once()
 
 
@@ -252,6 +254,8 @@ def test_resize_line(canvas, zoom, rotation, end):
     after = ends(item)
     assert after[1 - end] == before[1 - end]
     assert (after[end] - canvas.mapToScene(target)).manhattanLength() <= 1.01
+    item.updateDrawing.assert_not_called()
+    item.setSelected(False)
     item.updateDrawing.assert_called_once()
 
 
@@ -263,11 +267,9 @@ def test_other_button_while_resizing(canvas, kind):
     QTest.mouseMove(canvas.viewport(), start + QtCore.QPoint(20, 0))
     QTest.mousePress(canvas.viewport(), QtCore.Qt.MouseButton.BackButton, pos=start + QtCore.QPoint(20, 0))
     QTest.mouseRelease(canvas.viewport(), QtCore.Qt.MouseButton.BackButton, pos=start + QtCore.QPoint(20, 0))
-    item.updateDrawing.assert_not_called()
     QTest.mouseMove(canvas.viewport(), start + QtCore.QPoint(40, 0))
     QTest.mouseRelease(canvas.viewport(), LEFT, pos=start + QtCore.QPoint(40, 0))
     assert abs(ends(item)[1].x() - 240) <= 2
-    item.updateDrawing.assert_called_once()
 
 
 def test_move_line(canvas):
@@ -374,3 +376,89 @@ def test_small_shape_can_be_moved(canvas):
     item.setWidthAndHeight(8, 8)
     drag(canvas, canvas.mapFromScene(QtCore.QPointF(4, 4)), canvas.mapFromScene(QtCore.QPointF(34, 24)))
     assert item.pos() == QtCore.QPointF(30, 20) and item.rect().width() == 8
+
+
+def test_zoom_and_pan_between_the_clicks(canvas):
+    middle = QtCore.Qt.MouseButton.MiddleButton
+    canvas.addLine(True)
+    QTest.mouseClick(canvas.viewport(), LEFT, pos=START)
+    origin = canvas._drawing_origin[1]
+    QTest.mousePress(canvas.viewport(), middle, pos=END)
+    QTest.mouseRelease(canvas.viewport(), middle, pos=END)
+    assert canvas.cursor().shape() == QtCore.Qt.CursorShape.CrossCursor
+    canvas.scaleView(3, anchor=END)
+    with patch.object(StyleEditorDialog, "exec", return_value=True):
+        # same place on the screen, but not on the scene
+        QTest.mouseClick(canvas.viewport(), LEFT, pos=START)
+    start, end = ends(drawings(canvas)[0])
+    assert start == origin and (end - canvas.mapToScene(START)).manhattanLength() <= 1
+
+
+@pytest.mark.parametrize("kind", ["rect", "line"])
+def test_keys_and_server_while_resizing(canvas, kind):
+    item = add(canvas, kind)
+    item.setFocus()
+    original = ends(item)
+    state = {"x": 0, "y": 0, "z": 1, "locked": False, "rotation": 0, "svg": item.toSvg()}
+    start = canvas.mapFromScene(QtCore.QPointF(1, 1) if kind == "line" else QtCore.QPointF(1, 50))
+    end = start - QtCore.QPoint(40, 0)
+    QTest.mousePress(canvas.viewport(), LEFT, pos=start)
+    QTest.mouseMove(canvas.viewport(), end)
+    resized = ends(item)
+    assert resized != original
+    QTest.keyClick(canvas, QtCore.Qt.Key.Key_P, QtCore.Qt.KeyboardModifier.AltModifier)
+    item.updateDrawingCallback(state)
+    assert item.rotation() == 0 and ends(item) == resized
+    QTest.keyClick(canvas, QtCore.Qt.Key.Key_Escape)
+    assert ends(item) == original
+    QTest.mouseMove(canvas.viewport(), end - QtCore.QPoint(40, 0))
+    QTest.mouseRelease(canvas.viewport(), LEFT, pos=end)
+    assert ends(item) == original
+
+
+def test_resize_shape_past_the_opposite_edge_with_the_grid(canvas):
+    item = add(canvas, "rect")
+    canvas._main_window.uiSnapToGridAction.isChecked.return_value = True
+    drag(canvas, canvas.mapFromScene(QtCore.QPointF(199, 50)), canvas.mapFromScene(QtCore.QPointF(-38, 50)))
+    assert ends(item) == (QtCore.QPointF(-37, 0), QtCore.QPointF(0, 100))
+
+
+@pytest.mark.parametrize("zoom", [0.2, 1, 3])
+def test_line_handles_keep_their_size(canvas, zoom):
+    item = add(canvas, "line")
+    item.setLine(0, 0, 200, 0)
+    canvas.scale(zoom, zoom)
+    canvas.centerOn(item)
+    # just outside the line, 6 pixels away on the screen
+    handle = canvas.mapFromScene(QtCore.QPointF()) - QtCore.QPoint(6, 6)
+    assert canvas.itemAt(handle) is item
+    assert item._endAt(item.mapFromScene(canvas.mapToScene(handle))) == "p1"
+    assert canvas.itemAt(handle - QtCore.QPoint(20, 20)) is None
+    item.setSelected(False)
+    assert item._endAt(QtCore.QPointF()) is None
+
+
+@pytest.mark.parametrize("kind, end", [("rect", QtCore.QPoint(260, 152)), ("line", QtCore.QPoint(211, 152))])
+def test_nothing_to_draw_on_the_grid(canvas, kind, end):
+    canvas._main_window.uiSnapToGridAction.isChecked.return_value = True
+    canvas._drawing_grid_size = 60
+    draw(canvas, kind, start=QtCore.QPoint(200, 150), end=end).assert_not_called()
+    # still waiting for the other end
+    assert canvas._isDrawing() and not drawings(canvas)
+
+
+def test_preview_follows_the_mouse(canvas):
+    assert canvas.viewport().hasMouseTracking()
+    canvas.addRectangle(True)
+    QTest.mouseClick(canvas.viewport(), LEFT, pos=START)
+    move(canvas, END)
+    assert canvas._drawing_preview.rect() == QtCore.QRectF(canvas.mapToScene(START), canvas.mapToScene(END))
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_double_click_on_a_line(canvas, locked):
+    item = add(canvas, "line")
+    item.setLocked(locked)
+    with patch.object(StyleEditorDialog, "exec", return_value=False) as dialog:
+        QTest.mouseDClick(canvas.viewport(), LEFT, pos=canvas.mapFromScene(QtCore.QPointF(100, 50)))
+    assert dialog.called != locked

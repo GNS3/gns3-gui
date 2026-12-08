@@ -20,7 +20,7 @@ Base class for shape items (Rectangle, ellipse etc.).
 """
 
 import xml.etree.ElementTree as ET
-from ..qt import QtCore, QtGui, QtWidgets
+from ..qt import QtCore, QtGui, QtWidgets, qslot
 from .drawing_item import DrawingItem
 from .utils import colorFromSvg
 
@@ -41,7 +41,6 @@ class ShapeItem(DrawingItem):
         self._border = 5
         self._edge = None
         self._resize_data = None
-        self._resized = False
 
         if svg is None:
             self.setRect(0, 0, width, height)
@@ -94,7 +93,6 @@ class ShapeItem(DrawingItem):
             self._edge = self._edgeAt(event.pos())
         if self._edge:
             self._resize_data = (self.rect(), event.pos(), self.sceneTransform())
-            self._resized = False
         QtWidgets.QGraphicsItem.mousePressEvent(self, event)
 
     def mouseReleaseEvent(self, event):
@@ -110,11 +108,8 @@ class ShapeItem(DrawingItem):
             return
 
         self.update()
-        resized = self._edge and self._resized
         self._edge = None
         QtWidgets.QGraphicsItem.mouseReleaseEvent(self, event)
-        if resized:
-            self.updateDrawing()
 
     def mouseMoveEvent(self, event):
         """
@@ -145,7 +140,35 @@ class ShapeItem(DrawingItem):
         rect = rect.normalized()
         self.setRect(0, 0, max(1, rect.width()), max(1, rect.height()))
         self._setPosWithoutSnapping(scene_transform.map(rect.topLeft()))
-        self._resized = True
+
+    def keyPressEvent(self, event):
+        """
+        Handles all key press events.
+
+        :param event: QKeyEvent instance
+        """
+
+        if self._edge:
+            # The other drawing keys would rotate the shape during the resize
+            if event.key() == QtCore.Qt.Key.Key_Escape:
+                original_rect, _, scene_transform = self._resize_data
+                self.setRect(original_rect)
+                self._setPosWithoutSnapping(scene_transform.map(QtCore.QPointF()))
+                # ignore the rest of this drag
+                self.ungrabMouse()
+            event.accept()
+            return
+        # Qt finds the Qt method first; the drawing keys are in DrawingItem
+        DrawingItem.keyPressEvent(self, event)
+
+    @qslot
+    def updateDrawingCallback(self, result, error=False, **kwargs):
+
+        if self._edge and not error:
+            # An older state from the server would undo the resize, the new
+            # one is saved when the drawing is deselected
+            return True
+        return super().updateDrawingCallback(result, error=error, **kwargs)
 
     def sceneEvent(self, event):
 

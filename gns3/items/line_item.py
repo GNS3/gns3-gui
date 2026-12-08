@@ -21,7 +21,7 @@ Graphical representation of a line on the QGraphicsScene.
 
 import xml.etree.ElementTree as ET
 
-from ..qt import QtCore, QtGui, QtWidgets
+from ..qt import QtCore, QtGui, QtWidgets, qslot
 from .drawing_item import DrawingItem
 
 
@@ -40,7 +40,7 @@ class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
     def __init__(self, dst=None, svg=None, **kws):
 
         self._resize_end = None
-        self._resized = False
+        self._resize_line = None
         super().__init__(svg=svg, **kws)
         self.setAcceptHoverEvents(True)
 
@@ -211,7 +211,7 @@ class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
 
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
             self._resize_end = self._endAt(event.pos())
-            self._resized = False
+            self._resize_line = self.line()
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -233,7 +233,6 @@ class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
         elif self._resize_end == "p2" and point != line.p1():
             line.setP2(point)
         self.setLine(line)
-        self._resized = True
 
     def mouseReleaseEvent(self, event):
         """
@@ -247,11 +246,35 @@ class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
             event.accept()
             return
 
-        resized = self._resize_end and self._resized
         self._resize_end = None
         super().mouseReleaseEvent(event)
-        if resized:
-            self.updateDrawing()
+
+    def keyPressEvent(self, event):
+        """
+        Handles all key press events.
+
+        :param event: QKeyEvent instance
+        """
+
+        if self._resize_end:
+            # The other drawing keys would rotate the line during the resize
+            if event.key() == QtCore.Qt.Key.Key_Escape:
+                self.setLine(self._resize_line)
+                # ignore the rest of this drag
+                self.ungrabMouse()
+            event.accept()
+            return
+        # Qt finds the Qt method first; the drawing keys are in DrawingItem
+        DrawingItem.keyPressEvent(self, event)
+
+    @qslot
+    def updateDrawingCallback(self, result, error=False, **kwargs):
+
+        if self._resize_end and not error:
+            # An older state from the server would undo the resize, the new
+            # one is saved when the drawing is deselected
+            return True
+        return super().updateDrawingCallback(result, error=error, **kwargs)
 
     def sceneEvent(self, event):
 
