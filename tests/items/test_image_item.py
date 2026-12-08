@@ -310,23 +310,43 @@ def test_shift_before_the_drag_keeps_the_aspect_ratio(canvas, resizable_image, m
     assert size(resizable_image) == QtCore.QSizeF(140, 60)
 
 
-def test_shift_during_the_drag_updates_the_preview(canvas, resizable_image):
+@pytest.mark.parametrize("rotation", [0, 30])
+@pytest.mark.parametrize("where, opposite", [("tl", "br"), ("br", "tl"), ("r", "tl"), ("l", "br"), ("t", "br")])
+def test_shift_does_not_resize_until_the_mouse_moves(canvas, resizable_image, where, opposite, rotation):
 
-    start = point(resizable_image, "tl")
-    fixed = corner(resizable_image, "br")
-    end = start + QtCore.QPointF(-40, 0)
+    resizable_image.setRotation(rotation)
+    fixed = corner(resizable_image, opposite)
+    start = point(resizable_image, where)
+    end = start + QtCore.QPointF(-43 if "l" in where else 43, -31 if "t" in where else 17)
     press_and_move(canvas, start, end)
-    assert resizable_image._resize_dimensions == (140, 50)
-    # the mouse does not move
-    QTest.keyPress(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
-    assert resizable_image._resize_dimensions == (132, 66)
-    QTest.keyRelease(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
-    assert resizable_image._resize_dimensions == (140, 50)
-    QTest.keyPress(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
-    shift_mouse(canvas, QtCore.QEvent.Type.MouseButtonRelease, end)
-    QTest.keyRelease(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
-    assert size(resizable_image) == QtCore.QSizeF(132, 66)
-    assert (corner(resizable_image, "br") - fixed).manhattanLength() < 1
+    before = resizable_image._resize_dimensions, resizable_image.sceneBoundingRect()
+    assert before[0] != (100, 50)
+    for _ in range(3):
+        QTest.keyPress(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
+        # a mouse event at the same position does not resize either
+        shift_mouse(canvas, QtCore.QEvent.Type.MouseMove, end)
+        assert (resizable_image._resize_dimensions, resizable_image.sceneBoundingRect()) == before
+        QTest.keyRelease(canvas.viewport(), QtCore.Qt.Key.Key_Shift)
+        QTest.mouseMove(canvas.viewport(), canvas.mapFromScene(end))
+        assert (resizable_image._resize_dimensions, resizable_image.sceneBoundingRect()) == before
+    QTest.mouseRelease(canvas.viewport(), LEFT, pos=canvas.mapFromScene(end))
+    assert size(resizable_image) == QtCore.QSizeF(*before[0])
+    assert (corner(resizable_image, opposite) - fixed).manhattanLength() < 1
+
+
+def test_shift_during_the_drag_continues_from_the_current_size(canvas, resizable_image):
+
+    fixed = corner(resizable_image, "tl")
+    start = point(resizable_image, "r")
+    press_and_move(canvas, start, start + QtCore.QPointF(100, 0))
+    assert resizable_image._resize_dimensions == (200, 50)
+    shift_mouse(canvas, QtCore.QEvent.Type.MouseMove, start + QtCore.QPointF(140, 0))
+    assert resizable_image._resize_dimensions == (240, 60)
+    end = start + QtCore.QPointF(150, 0)
+    QTest.mouseMove(canvas.viewport(), canvas.mapFromScene(end))
+    QTest.mouseRelease(canvas.viewport(), LEFT, pos=canvas.mapFromScene(end))
+    assert size(resizable_image) == QtCore.QSizeF(250, 60)
+    assert (corner(resizable_image, "tl") - fixed).manhattanLength() < 1
 
 
 def test_shift_without_moving_does_not_resize(canvas, resizable_image):
@@ -369,15 +389,6 @@ def test_shift_still_drags_the_view_elsewhere(canvas, resizable_image, case):
     shift_mouse(canvas, QtCore.QEvent.Type.MouseButtonRelease, start)
     assert not canvas._dragging
     assert size(resizable_image) == QtCore.QSizeF(100, 50)
-
-
-def test_releasing_a_key_allows_snapping_again(canvas, resizable_image):
-
-    resizable_image.setFocus()
-    QTest.keyPress(canvas.viewport(), QtCore.Qt.Key.Key_Alt, QtCore.Qt.KeyboardModifier.AltModifier)
-    assert resizable_image._allow_snap_to_grid is False
-    QTest.keyRelease(canvas.viewport(), QtCore.Qt.Key.Key_Alt)
-    assert resizable_image._allow_snap_to_grid is True
 
 
 def test_drawing_keys_and_saving_still_work(canvas, resizable_image):

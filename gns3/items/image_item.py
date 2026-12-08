@@ -54,7 +54,9 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         self._resize_edge = None
         self._resize_data = None
         self._resize_dimensions = None
+        self._resize_start = None
         self._resize_pointer = None
+        self._resize_keep_aspect_ratio = False
         self._resize_cancelled = False
         # Because we call the Qt C++ code we need to handle the case of pos is None otherwise we will get a conversion error
         if pos:
@@ -203,10 +205,11 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
             self._resize_edge = self.resizeEdgeAt(event.pos())
         if self._resize_edge:
-            self._resize_data = (QtCore.QRectF(self.boundingRect()), self.scenePos(), event.pos(),
-                                 self.sceneTransform().inverted()[0], self.transform(), self.sceneTransform())
+            self._resize_data = (self.scenePos(), self.transform(), self.sceneTransform())
             self._resize_dimensions = None
-            self._resize_pointer = None
+            self._resize_pointer = event.scenePos()
+            self._resize_keep_aspect_ratio = bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier)
+            self._startResize()
             event.accept()
             return
         super().mousePressEvent(event)
@@ -221,50 +224,65 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
             super().mouseMoveEvent(event)
             return
 
+        keep_aspect_ratio = bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier)
+        if keep_aspect_ratio != self._resize_keep_aspect_ratio:
+            # Shift changed: continue from the current size, so the image does not jump
+            self._resize_keep_aspect_ratio = keep_aspect_ratio
+            self._startResize()
         self._resize_pointer = event.scenePos()
-        self._previewResize(bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier))
+        self._previewResize()
         event.accept()
 
-    def _previewResize(self, keep_aspect_ratio):
+    def _startResize(self):
+        """
+        Measures the rest of the drag from the current size, position and mouse position.
+        """
+
+        rect = self.boundingRect()
+        width, height = self._resize_dimensions or (rect.width(), rect.height())
+        self._resize_start = (width, height, self.scenePos(), self._resize_pointer)
+
+    def _previewResize(self):
         """
         Shows the size for the current mouse position.
-
-        :param keep_aspect_ratio: boolean
         """
 
-        rect, origin, press, inverse, original_transform, scene_transform = self._resize_data
+        original_transform, scene_transform = self._resize_data[1:]
+        start_width, start_height, start_position, start_pointer = self._resize_start
         edge = self._resize_edge
         # Measured along the image's own axes, so rotation is handled
-        delta = inverse.map(self._resize_pointer) - press
-        width = rect.width() + (-delta.x() if "l" in edge else delta.x() if "r" in edge else 0)
-        height = rect.height() + (-delta.y() if "t" in edge else delta.y() if "b" in edge else 0)
+        inverse = scene_transform.inverted()[0]
+        delta = inverse.map(self._resize_pointer) - inverse.map(start_pointer)
+        width = start_width + (-delta.x() if "l" in edge else delta.x() if "r" in edge else 0)
+        height = start_height + (-delta.y() if "t" in edge else delta.y() if "b" in edge else 0)
         width = max(self.MIN_SIZE, min(self.MAX_SIZE, width))
         height = max(self.MIN_SIZE, min(self.MAX_SIZE, height))
-        if keep_aspect_ratio:
+        if self._resize_keep_aspect_ratio:
             if len(edge) == 2:
                 # Project the pointer onto the diagonal, so the size does not
                 # jump when the dominant axis changes
-                scale = (rect.width() * width + rect.height() * height) / (rect.width() ** 2 + rect.height() ** 2)
+                scale = (start_width * width + start_height * height) / (start_width ** 2 + start_height ** 2)
             elif edge in ("t", "b"):
-                scale = height / rect.height()
+                scale = height / start_height
             else:
-                scale = width / rect.width()
-            smallest = max(self.MIN_SIZE / rect.width(), self.MIN_SIZE / rect.height())
-            largest = min(self.MAX_SIZE / rect.width(), self.MAX_SIZE / rect.height())
+                scale = width / start_width
+            smallest = max(self.MIN_SIZE / start_width, self.MIN_SIZE / start_height)
+            largest = min(self.MAX_SIZE / start_width, self.MAX_SIZE / start_height)
             scale = max(smallest, min(largest, scale))
-            width, height = rect.width() * scale, rect.height() * scale
+            width, height = start_width * scale, start_height * scale
         # Whole pixels, like the final item, so the opposite side does not drift
         width = max(self.MIN_SIZE, min(self.MAX_SIZE, round(width)))
         height = max(self.MIN_SIZE, min(self.MAX_SIZE, round(height)))
 
         # Keep the opposite edge or corner where it is
-        shift = QtCore.QPointF(rect.width() - width if "l" in edge else 0,
-                               rect.height() - height if "t" in edge else 0)
+        shift = QtCore.QPointF(start_width - width if "l" in edge else 0,
+                               start_height - height if "t" in edge else 0)
         movement = scene_transform.map(shift) - scene_transform.map(QtCore.QPointF())
+        rect = self.boundingRect()
         # Preview with a transform; the SVG is only rebuilt once, on release
         self.setTransform(QtGui.QTransform.fromScale(width / rect.width(), height / rect.height()) * original_transform)
         self._resize_dimensions = (width, height)
-        self._setScenePosition(origin + movement)
+        self._setScenePosition(start_position + movement)
 
     def mouseReleaseEvent(self, event):
 
@@ -277,7 +295,7 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
             return
 
         position = self.scenePos()
-        self.setTransform(self._resize_data[4])
+        self.setTransform(self._resize_data[1])
         if self._resize_dimensions is not None:
             try:
                 self.setDimensions(*self._resize_dimensions)
@@ -301,7 +319,7 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
         Goes back to the size and position from before the drag.
         """
 
-        rect, origin, press, inverse, original_transform, scene_transform = self._resize_data
+        origin, original_transform = self._resize_data[:2]
         self.setTransform(original_transform)
         self._setScenePosition(origin)
         self._resize_edge = None
@@ -315,32 +333,8 @@ class ImageItem(QtSvgWidgets.QGraphicsSvgItem, DrawingItem):
             self._resize_cancelled = True
             event.accept()
             return
-        if self._resize_edge and event.key() == QtCore.Qt.Key.Key_Shift:
-            self._shiftChanged(True)
-            event.accept()
-            return
         # Qt finds the Qt method first; the drawing keys are in DrawingItem
         DrawingItem.keyPressEvent(self, event)
-
-    def keyReleaseEvent(self, event):
-
-        if self._resize_edge and event.key() == QtCore.Qt.Key.Key_Shift:
-            self._shiftChanged(False)
-            event.accept()
-            return
-        # Qt finds the Qt method first; the drawing keys are in DrawingItem
-        DrawingItem.keyReleaseEvent(self, event)
-
-    def _shiftChanged(self, held):
-        """
-        Shift keeps the aspect ratio: updates the preview even if the mouse is still.
-
-        :param held: whether Shift is held (boolean)
-        """
-
-        # Nothing to update until the mouse has moved
-        if self._resize_pointer is not None:
-            self._previewResize(held)
 
     def itemChange(self, change, value):
 
