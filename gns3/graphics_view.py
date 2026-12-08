@@ -353,13 +353,16 @@ class GraphicsView(QtWidgets.QGraphicsView):
         image_dialog.move(self.viewport().mapToGlobal(QtCore.QPoint(10, 10)))
         image_dialog.show()
         accepted = image_dialog.exec()
+        width, height = image_dialog.dimensions()
+        # otherwise the image stays in memory, even if it is not inserted
+        image_dialog.dimensionsChanged.disconnect(preview)
+        image_dialog.deleteLater()
         if sip.isdeleted(image_item):
             return
         if not accepted:
             self.scene().removeItem(image_item)
             return
 
-        width, height = image_dialog.dimensions()
         preview(width, height)
         image_item.setTransform(QtGui.QTransform())
         if (width, height) != (size.width(), size.height()):

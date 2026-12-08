@@ -15,6 +15,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import gc
+import weakref
 import pytest
 import xml.etree.ElementTree as ET
 from unittest.mock import MagicMock, patch
@@ -528,6 +530,21 @@ def test_preview_is_visible_after_moving_the_view(canvas, resizable_image):
     visible = canvas.mapToScene(canvas.viewport().rect()).boundingRect()
     assert visible.contains(image.sceneBoundingRect().center())
     assert (image.sceneBoundingRect().center() - visible.center()).manhattanLength() <= 2
+
+
+def test_cancelled_image_is_released(canvas, resizable_image):
+
+    references = []
+
+    def use_dialog(dialog):
+        image = next(item for item in canvas.scene().items() if isinstance(item, ImageItem) and item is not resizable_image)
+        references.extend([weakref.ref(dialog), weakref.ref(image)])
+        return False
+
+    insert_image(canvas, resizable_image._image_path, use_dialog)
+    QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete.value)
+    gc.collect()
+    assert [reference() for reference in references] == [None, None]
 
 
 def test_project_closed_during_the_dialog(canvas, resizable_image):
