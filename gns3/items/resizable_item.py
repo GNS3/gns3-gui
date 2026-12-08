@@ -19,6 +19,8 @@
 Base class for the drawings that can be resized from their edges and corners.
 """
 
+import math
+
 from ..qt import QtCore, QtGui, QtWidgets, qslot
 from .drawing_item import DrawingItem
 
@@ -26,7 +28,8 @@ from .drawing_item import DrawingItem
 class ResizableItem(DrawingItem):
 
     """
-    Resizes a selected drawing with the mouse, SHIFT keeps the aspect ratio.
+    Resizes a selected drawing with the mouse, SHIFT keeps the aspect ratio
+    and CTRL rotates the drawing from its corners instead.
     """
 
     # Dimensions accepted when resizing
@@ -43,6 +46,9 @@ class ResizableItem(DrawingItem):
     _resize_start = None
     _resize_pointer = None
     _resize_keep_aspect_ratio = False
+    _resize_rotate = False
+    _resize_deselect = False
+    _rotate_cursor = None
     _resize_cancelled = False
 
     def _resizeRect(self):
@@ -126,6 +132,69 @@ class ResizableItem(DrawingItem):
         vertical = "t" if abs(point.y() - rect.top()) <= margin else "b" if abs(point.y() - rect.bottom()) <= margin else ""
         return vertical + horizontal or None
 
+    def isRotating(self, edge, modifiers):
+        """
+        Returns either a drag rotates the drawing instead of resizing it.
+
+        :param edge: edge or corner that is dragged
+        :param modifiers: keyboard modifiers
+        """
+
+        return edge is not None and len(edge) == 2 and bool(modifiers & QtCore.Qt.KeyboardModifier.ControlModifier)
+
+    @classmethod
+    def _rotateCursor(cls):
+        """
+        Returns the cursor to rotate a drawing, Qt does not have one.
+        """
+
+        if ResizableItem._rotate_cursor is None:
+            pixmap = QtGui.QPixmap(24, 24)
+            pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+            painter = QtGui.QPainter(pixmap)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            arc = QtGui.QPainterPath()
+            arc.arcMoveTo(5, 5, 14, 14, 60)
+            arc.arcTo(5, 5, 14, 14, 60, 285)
+            head = QtGui.QPolygonF([QtCore.QPointF(14, 1.5), QtCore.QPointF(20.5, 6.5), QtCore.QPointF(12.5, 9.5)])
+            # a white outline to be visible on any background
+            for color, width in ((QtCore.Qt.GlobalColor.white, 5), (QtCore.Qt.GlobalColor.black, 2)):
+                painter.setPen(QtGui.QPen(color, width))
+                painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+                painter.drawPath(arc)
+                painter.setPen(QtGui.QPen(color, width - 2) if width > 2 else QtGui.QPen(QtCore.Qt.PenStyle.NoPen))
+                painter.setBrush(QtGui.QBrush(color))
+                painter.drawPolygon(head)
+            painter.end()
+            ResizableItem._rotate_cursor = QtGui.QCursor(pixmap, 12, 12)
+        return ResizableItem._rotate_cursor
+
+    def updateResizeCursor(self, point, modifiers):
+        """
+        Shows what a drag from a point does.
+
+        :param point: position in item coordinates
+        :param modifiers: keyboard modifiers
+        """
+
+        edge = self._resize_edge or self.resizeEdgeAt(point)
+        if edge is None:
+            # Show the cursor of the current view mode again
+            self.unsetCursor()
+            return
+        if self.isRotating(edge, modifiers):
+            cursor = self._rotateCursor()
+        else:
+            # The direction on the screen depends on the rotation
+            angle = {"r": 0, "l": 0, "br": 45, "tl": 45, "b": 90, "t": 90, "bl": 135, "tr": 135}[edge] + self.rotation()
+            cursor = QtGui.QCursor((QtCore.Qt.CursorShape.SizeHorCursor, QtCore.Qt.CursorShape.SizeFDiagCursor,
+                                    QtCore.Qt.CursorShape.SizeVerCursor, QtCore.Qt.CursorShape.SizeBDiagCursor)[round(angle / 45) % 4])
+        self.setCursor(cursor)
+        if self._resize_edge and self.scene():
+            # Qt ignores the cursor of an item that is not under the mouse
+            for view in self.scene().views():
+                view.viewport().setCursor(cursor)
+
     def hoverMoveEvent(self, event):
         """
         Handles all hover move events.
@@ -133,18 +202,7 @@ class ResizableItem(DrawingItem):
         :param event: QGraphicsSceneHoverEvent instance
         """
 
-        edge = self.resizeEdgeAt(event.pos())
-        if edge in ("tl", "br"):
-            self.setCursor(QtCore.Qt.CursorShape.SizeFDiagCursor)
-        elif edge in ("tr", "bl"):
-            self.setCursor(QtCore.Qt.CursorShape.SizeBDiagCursor)
-        elif edge in ("l", "r"):
-            self.setCursor(QtCore.Qt.CursorShape.SizeHorCursor)
-        elif edge in ("t", "b"):
-            self.setCursor(QtCore.Qt.CursorShape.SizeVerCursor)
-        else:
-            # Show the cursor of the current view mode again
-            self.unsetCursor()
+        self.updateResizeCursor(event.pos(), event.modifiers())
         QtWidgets.QGraphicsItem.hoverMoveEvent(self, event)
 
     def hoverLeaveEvent(self, event):
@@ -172,11 +230,15 @@ class ResizableItem(DrawingItem):
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
             self._resize_edge = self.resizeEdgeAt(event.pos())
         if self._resize_edge:
-            self._resize_data = (self.scenePos(), self.sceneTransform())
+            self._resize_data = (self.scenePos(), self.rotation())
             self._resize_dimensions = None
             self._resize_pointer = event.scenePos()
             self._resize_keep_aspect_ratio = bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier)
+            self._resize_rotate = self.isRotating(self._resize_edge, event.modifiers())
+            # A CTRL click without moving the mouse deselects, like everywhere else on the drawing
+            self._resize_deselect = self._resize_rotate
             self._startResize()
+            self.updateResizeCursor(event.pos(), event.modifiers())
             event.accept()
             return
         QtWidgets.QGraphicsItem.mousePressEvent(self, event)
@@ -197,34 +259,61 @@ class ResizableItem(DrawingItem):
             return
 
         keep_aspect_ratio = bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier)
-        if keep_aspect_ratio != self._resize_keep_aspect_ratio:
-            # Shift changed: continue from the current size, so the drawing does not jump
+        rotate = self.isRotating(self._resize_edge, event.modifiers())
+        if (keep_aspect_ratio, rotate) != (self._resize_keep_aspect_ratio, self._resize_rotate):
+            # A key changed: continue from the current state, so the drawing does not jump
             self._resize_keep_aspect_ratio = keep_aspect_ratio
+            self._resize_rotate = rotate
             self._startResize()
+            self.updateResizeCursor(event.pos(), event.modifiers())
         self._resize_pointer = event.scenePos()
-        self._previewResize()
+        if rotate:
+            self._previewRotation()
+        else:
+            self._previewResize()
         event.accept()
 
     def _startResize(self):
         """
-        Measures the rest of the drag from the current size, position and mouse position.
+        Measures the rest of the drag from the current size, position, rotation and mouse position.
         """
 
         rect = self._resizeRect()
         width, height = self._resize_dimensions or (rect.width(), rect.height())
-        self._resize_start = (width, height, self.scenePos(), self._resize_pointer)
+        self._resize_start = (width, height, self.scenePos(), self.rotation(), self._resize_pointer)
+
+    def _previewRotation(self):
+        """
+        Rotates the drawing around its center for the current mouse position.
+        """
+
+        width, height, start_position, start_rotation, start_pointer = self._resize_start
+        middle = QtCore.QPointF(width / 2, height / 2)
+        center = start_position + QtGui.QTransform().rotate(start_rotation).map(middle)
+        start, pointer = start_pointer - center, self._resize_pointer - center
+        if start.isNull() or pointer.isNull():
+            return
+        angle = math.degrees(math.atan2(pointer.y(), pointer.x()) - math.atan2(start.y(), start.x()))
+        # Whole degrees, like the rotation saved by the server
+        rotation = round(start_rotation + angle) % 360
+        if rotation == start_rotation % 360:
+            rotation = start_rotation
+        self.setRotation(rotation)
+        self._setScenePosition(center - QtGui.QTransform().rotate(rotation).map(middle))
+        if self._resize_dimensions is not None:
+            # The preview of the size can depend on the rotation
+            self._previewDimensions(*self._resize_dimensions)
 
     def _previewResize(self):
         """
         Shows the size for the current mouse position.
         """
 
-        scene_transform = self._resize_data[1]
-        start_width, start_height, start_position, start_pointer = self._resize_start
+        start_width, start_height, start_position, rotation, start_pointer = self._resize_start
+        rotation_transform = QtGui.QTransform().rotate(rotation)
         edge = self._resize_edge
         # Measured along the drawing's own axes, so rotation is handled
-        inverse = scene_transform.inverted()[0]
-        delta = inverse.map(self._resize_pointer) - inverse.map(start_pointer)
+        delta = rotation_transform.inverted()[0].map(self._resize_pointer - start_pointer)
         width = start_width + (-delta.x() if "l" in edge else delta.x() if "r" in edge else 0)
         height = start_height + (-delta.y() if "t" in edge else delta.y() if "b" in edge else 0)
         width = max(self.MIN_SIZE, min(self.MAX_SIZE, width))
@@ -249,10 +338,9 @@ class ResizableItem(DrawingItem):
         # Keep the opposite edge or corner where it is
         shift = QtCore.QPointF(start_width - width if "l" in edge else 0,
                                start_height - height if "t" in edge else 0)
-        movement = scene_transform.map(shift) - scene_transform.map(QtCore.QPointF())
         self._previewDimensions(width, height)
         self._resize_dimensions = (width, height)
-        self._setScenePosition(start_position + movement)
+        self._setScenePosition(start_position + rotation_transform.map(shift))
 
     def mouseReleaseEvent(self, event):
         """
@@ -281,19 +369,24 @@ class ResizableItem(DrawingItem):
             event.accept()
             return
         self._setScenePosition(position)
+        changed = resized or self.rotation() != self._resize_data[1]
         self._resize_edge = None
         self._resize_data = None
         self._resize_dimensions = None
         event.accept()
-        if resized:
+        self.updateResizeCursor(event.pos(), event.modifiers())
+        if changed:
             self.updateDrawing()
+        elif self._resize_deselect and event.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier:
+            self.setSelected(False)
 
     def _cancelResize(self):
         """
-        Goes back to the size and position from before the drag.
+        Goes back to the size, position and rotation from before the drag.
         """
 
         self._cancelPreview()
+        self.setRotation(self._resize_data[1])
         self._setScenePosition(self._resize_data[0])
         self._resize_edge = None
         self._resize_data = None

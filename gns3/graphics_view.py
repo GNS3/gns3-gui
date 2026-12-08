@@ -733,11 +733,13 @@ class GraphicsView(QtWidgets.QGraphicsView):
                 if isinstance(it, LinkItem):
                     it.setHovered(False)
 
-        # SHIFT keeps the aspect ratio when a drawing is resized, so it does not drag the view from there
-        resizing_item = (not adding_item and isinstance(item, ResizableItem) and
-                         item.resizeEdgeAt(item.mapFromScene(self.mapToScene(event.position().toPoint()))) is not None)
+        # SHIFT does not drag the view and CTRL does not change the selection from where a drawing is resized or rotated
+        resize_edge = None
+        if not adding_item and isinstance(item, (ResizableItem, LineItem)):
+            resize_edge = item.resizeEdgeAt(item.mapFromScene(self.mapToScene(event.position().toPoint())))
+        rotating_item = isinstance(item, ResizableItem) and item.isRotating(resize_edge, event.modifiers())
 
-        if (event.buttons() == QtCore.Qt.MouseButton.LeftButton and event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier and not resizing_item) or event.buttons() == QtCore.Qt.MouseButton.MiddleButton:
+        if (event.buttons() == QtCore.Qt.MouseButton.LeftButton and event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier and resize_edge is None) or event.buttons() == QtCore.Qt.MouseButton.MiddleButton:
             # checks to see if either the middle mouse is pressed
             # or a combination of left mouse button and SHIT key are pressed to start dragging the view
             self._last_mouse_position = self.mapFromGlobal(event.globalPosition())
@@ -745,7 +747,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self.setCursor(QtCore.Qt.CursorShape.ClosedHandCursor)
             return
 
-        if is_not_link and item and event.modifiers() == QtCore.Qt.KeyboardModifier.ControlModifier and event.button() == QtCore.Qt.MouseButton.LeftButton and item and not self._adding_link:
+        if is_not_link and item and event.modifiers() == QtCore.Qt.KeyboardModifier.ControlModifier and event.button() == QtCore.Qt.MouseButton.LeftButton and item and not self._adding_link and not rotating_item:
             # manual selection using CTRL
             if item.isSelected():
                 item.setSelected(False)
@@ -948,6 +950,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
         :param event: QKeyEvent
         """
 
+        if event.key() == QtCore.Qt.Key.Key_Control:
+            self._updateResizeCursor(event.modifiers() | QtCore.Qt.KeyboardModifier.ControlModifier)
         if event.key() == QtCore.Qt.Key.Key_Escape and self._selection_origin is not None:
             self._endSelectionRectangle(restore=True)
             event.accept()
@@ -964,6 +968,29 @@ class GraphicsView(QtWidgets.QGraphicsView):
                     return
             self.deleteActionSlot()
         super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event):
+        """
+        Handles all key release events for this view.
+
+        :param event: QKeyEvent
+        """
+
+        if event.key() == QtCore.Qt.Key.Key_Control:
+            self._updateResizeCursor(event.modifiers() & ~QtCore.Qt.KeyboardModifier.ControlModifier)
+        super().keyReleaseEvent(event)
+
+    def _updateResizeCursor(self, modifiers):
+        """
+        CTRL changes what the resize handle under the mouse does.
+
+        :param modifiers: keyboard modifiers
+        """
+
+        position = self.viewport().mapFromGlobal(QtGui.QCursor.pos())
+        item = self.scene().mouseGrabberItem() or self.itemAt(position)
+        if isinstance(item, ResizableItem) and not self._isDrawing():
+            item.updateResizeCursor(item.mapFromScene(self.mapToScene(position)), modifiers)
 
     def mouseMoveEvent(self, event):
         """

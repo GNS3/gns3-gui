@@ -154,7 +154,7 @@ class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
                 shape.addRect(point.x() - margin, point.y() - margin, margin * 2, margin * 2)
         return shape
 
-    def _endAt(self, point):
+    def resizeEdgeAt(self, point):
         """
         Returns which end of the line is under a point.
 
@@ -179,7 +179,7 @@ class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
         :param event: QGraphicsSceneHoverEvent instance
         """
 
-        if self._endAt(event.pos()):
+        if self.resizeEdgeAt(event.pos()):
             self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
         elif not self.locked():
             self.setCursor(QtCore.Qt.CursorShape.SizeAllCursor)
@@ -210,7 +210,7 @@ class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
             return
 
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
-            self._resize_end = self._endAt(event.pos())
+            self._resize_end = self.resizeEdgeAt(event.pos())
             self._resize_line = self.line()
         super().mousePressEvent(event)
 

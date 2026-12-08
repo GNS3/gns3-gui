@@ -430,10 +430,10 @@ def test_line_handles_keep_their_size(canvas, zoom):
     # just outside the line, 6 pixels away on the screen
     handle = canvas.mapFromScene(QtCore.QPointF()) - QtCore.QPoint(6, 6)
     assert canvas.itemAt(handle) is item
-    assert item._endAt(item.mapFromScene(canvas.mapToScene(handle))) == "p1"
+    assert item.resizeEdgeAt(item.mapFromScene(canvas.mapToScene(handle))) == "p1"
     assert canvas.itemAt(handle - QtCore.QPoint(20, 20)) is None
     item.setSelected(False)
-    assert item._endAt(QtCore.QPointF()) is None
+    assert item.resizeEdgeAt(QtCore.QPointF()) is None
 
 
 @pytest.mark.parametrize("kind, end", [("rect", QtCore.QPoint(260, 152)), ("line", QtCore.QPoint(211, 152))])
@@ -677,3 +677,172 @@ def test_saved_rotation_does_not_move_a_drawing(canvas):
     dialog.uiBorderWidthSpinBox.setValue(4)
     dialog.accept()
     assert item.pos() == QtCore.QPointF(10, 20)
+
+
+CTRL = QtCore.Qt.KeyboardModifier.ControlModifier
+SHIFT = QtCore.Qt.KeyboardModifier.ShiftModifier
+NO_MODIFIER = QtCore.Qt.KeyboardModifier.NoModifier
+
+
+def left_mouse(view, action, point, modifiers=NO_MODIFIER):
+    """
+    Sends a left button event at a scene point: "press", "move", "release" or "hover".
+    """
+
+    event_type = {"press": QtCore.QEvent.Type.MouseButtonPress, "release": QtCore.QEvent.Type.MouseButtonRelease}.get(action, QtCore.QEvent.Type.MouseMove)
+    position = QtCore.QPointF(view.mapFromScene(point))
+    event = QtGui.QMouseEvent(event_type, position, view.viewport().mapToGlobal(position),
+                              LEFT if action in ("press", "release") else QtCore.Qt.MouseButton.NoButton,
+                              LEFT if action in ("press", "move") else QtCore.Qt.MouseButton.NoButton, modifiers)
+    QtWidgets.QApplication.sendEvent(view.viewport(), event)
+
+
+@pytest.fixture(params=["rect", "ellipse", "image"])
+def rotatable(request, canvas, tmp_path):
+    """
+    A selected 200x100 item, its center is (100, 50).
+    """
+
+    if request.param != "image":
+        return add(canvas, request.param)
+    path = str(tmp_path / "image.png")
+    picture = QtGui.QImage(200, 100, QtGui.QImage.Format.Format_RGB32)
+    picture.fill(QtGui.QColor("green"))
+    picture.save(path)
+    image = ImageItem(image_path=path, pos=QtCore.QPointF(1, 1))
+    image.setPos(0, 0)
+    image.updateDrawing = MagicMock()
+    canvas.scene().addItem(image)
+    image.setSelected(True)
+    return image
+
+
+def state(item):
+    rect = item.mapToScene(item._resizeRect())
+    return [(round(point.x(), 6) + 0.0, round(point.y(), 6) + 0.0) for point in rect]
+
+
+def center(item):
+    return item.mapToScene(item._resizeRect().center())
+
+
+def turned(point, angle, distance=1):
+    """
+    Returns a point turned around (100, 50).
+    """
+
+    middle = QtCore.QPointF(100, 50)
+    return middle + QtGui.QTransform().rotate(angle).map(point - middle) * distance
+
+
+@pytest.mark.parametrize("corner", [(1, 1), (199, 1), (1, 99), (199, 99)])
+@pytest.mark.parametrize("angle", [30, 90, 180, -45])
+@pytest.mark.parametrize("snap", [False, True])
+def test_ctrl_rotates_from_a_corner(canvas, rotatable, corner, angle, snap):
+    canvas._main_window.uiSnapToGridAction.isChecked.return_value = snap
+    start = QtCore.QPointF(*corner)
+    left_mouse(canvas, "press", start, CTRL)
+    for step in range(1, 11):
+        # the distance to the center does not matter
+        left_mouse(canvas, "move", turned(start, angle * step / 10, 1 + step / 20), CTRL)
+        assert (center(rotatable) - QtCore.QPointF(100, 50)).manhattanLength() < 1e-6
+    rotatable.updateDrawing.assert_not_called()
+    left_mouse(canvas, "release", turned(start, angle, 1.5), CTRL)
+    assert rotatable.isSelected()
+    assert abs((rotatable.rotation() - angle + 180) % 360 - 180) <= 1
+    assert rotatable.rotation() == int(rotatable.rotation()) and 0 <= rotatable.rotation() < 360
+    assert rotatable._resizeRect().size() == QtCore.QSizeF(200, 100)
+    assert (center(rotatable) - QtCore.QPointF(100, 50)).manhattanLength() < 1e-6
+    rotatable.updateDrawing.assert_called_once()
+
+
+@pytest.mark.parametrize("cancel", [None, "escape", "ungrab"])
+def test_ctrl_pressed_and_released_during_a_resize(canvas, rotatable, cancel):
+    original = state(rotatable)
+    rotatable.setFocus()
+    point = QtCore.QPointF(199, 99)
+    left_mouse(canvas, "press", point)
+    point += QtCore.QPointF(40, 20)
+    left_mouse(canvas, "move", point)
+    resized = state(rotatable)
+    # the keys alone do not change anything
+    left_mouse(canvas, "move", point, CTRL)
+    assert state(rotatable) == resized
+    point += QtCore.QPointF(-100, 60)
+    left_mouse(canvas, "move", point, CTRL)
+    rotated = state(rotatable)
+    rotation = rotatable.rotation()
+    assert rotation != 0 and rotated != resized
+    left_mouse(canvas, "move", point)
+    assert state(rotatable) == rotated
+    # along the axes of the rotated drawing, the opposite corner does not move
+    point += QtGui.QTransform().rotate(rotation).map(QtCore.QPointF(20, 10))
+    left_mouse(canvas, "move", point)
+    assert (state(rotatable)[0], rotatable.rotation()) == (rotated[0], rotation)
+    final = state(rotatable)
+    if cancel == "escape":
+        QTest.keyClick(canvas, QtCore.Qt.Key.Key_Escape)
+    elif cancel == "ungrab":
+        rotatable.ungrabMouse()
+    left_mouse(canvas, "release", point)
+    if cancel:
+        assert state(rotatable) == original and rotatable.rotation() == 0
+        rotatable.updateDrawing.assert_not_called()
+        return
+    assert state(rotatable) == final
+    size = rotatable._resizeRect().size()
+    assert abs(size.width() - 260) <= 2 and abs(size.height() - 130) <= 2
+    rotatable.updateDrawing.assert_called_once()
+
+
+def test_ctrl_click_still_changes_the_selection(canvas, rotatable):
+    for point in (QtCore.QPointF(199, 99), QtCore.QPointF(198, 50), QtCore.QPointF(100, 50)):
+        rotatable.setSelected(True)
+        rotatable.updateDrawing.reset_mock()
+        left_mouse(canvas, "press", point, CTRL)
+        left_mouse(canvas, "release", point, CTRL)
+        assert not rotatable.isSelected() and rotatable.rotation() == 0
+        assert rotatable._resize_edge is None
+    point = QtCore.QPointF(150, 60)
+    left_mouse(canvas, "press", point, CTRL)
+    left_mouse(canvas, "release", point, CTRL)
+    assert rotatable.isSelected()
+
+
+def test_rotate_cursor(canvas, rotatable):
+    shapes = QtCore.Qt.CursorShape
+    corner, empty = QtCore.QPointF(199, 99), QtCore.QPointF(-150, -150)
+    left_mouse(canvas, "hover", empty)
+    navigation = canvas.viewport().cursor().shape()
+    left_mouse(canvas, "hover", corner)
+    assert rotatable.cursor().shape() == shapes.SizeFDiagCursor
+    left_mouse(canvas, "hover", corner, CTRL)
+    assert rotatable.cursor().shape() == shapes.BitmapCursor
+    # only from the corners
+    left_mouse(canvas, "hover", QtCore.QPointF(198, 50), CTRL)
+    assert rotatable.cursor().shape() == shapes.SizeHorCursor
+    with patch.object(QtGui.QCursor, "pos", return_value=canvas.viewport().mapToGlobal(canvas.mapFromScene(corner))):
+        QTest.keyPress(canvas, QtCore.Qt.Key.Key_Control)
+        assert rotatable.cursor().shape() == shapes.BitmapCursor
+        QTest.keyRelease(canvas, QtCore.Qt.Key.Key_Control, CTRL)
+        assert rotatable.cursor().shape() == shapes.SizeFDiagCursor
+    # also when the mouse leaves the drawing
+    left_mouse(canvas, "press", corner, CTRL)
+    left_mouse(canvas, "move", turned(corner, 90, 1.8), CTRL)
+    assert canvas.viewport().cursor().shape() == shapes.BitmapCursor
+    left_mouse(canvas, "move", turned(corner, 90, 1.8))
+    assert canvas.viewport().cursor().shape() == shapes.SizeBDiagCursor  # rotated by 90 degrees
+    left_mouse(canvas, "release", turned(corner, 90, 1.8))
+    left_mouse(canvas, "hover", empty)
+    assert canvas.viewport().cursor().shape() == navigation
+
+
+@pytest.mark.parametrize("modifiers", [NO_MODIFIER, SHIFT])
+def test_shift_does_nothing_when_a_line_is_resized(canvas, modifiers):
+    item = add(canvas, "line")
+    left_mouse(canvas, "press", QtCore.QPointF(200, 100), modifiers)
+    left_mouse(canvas, "move", QtCore.QPointF(230, 90), modifiers)
+    assert not canvas._dragging
+    left_mouse(canvas, "release", QtCore.QPointF(230, 90), modifiers)
+    assert item.line() == QtCore.QLineF(0, 0, 230, 90)
+    item.updateDrawing.assert_called_once()
