@@ -246,8 +246,11 @@ class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
             event.accept()
             return
 
+        resized = self._resize_end and self.line() != self._resize_line
         self._resize_end = None
         super().mouseReleaseEvent(event)
+        if resized:
+            self.updateDrawing()
 
     def keyPressEvent(self, event):
         """
@@ -272,7 +275,7 @@ class LineItem(QtWidgets.QGraphicsLineItem, DrawingItem):
 
         if self._resize_end and not error:
             # An older state from the server would undo the resize, the new
-            # one is saved when the drawing is deselected
+            # one is saved on release
             return True
         return super().updateDrawingCallback(result, error=error, **kwargs)
 

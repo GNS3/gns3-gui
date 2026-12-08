@@ -45,6 +45,12 @@ class StyleEditorDialog(QtWidgets.QDialog, Ui_StyleEditorDialog):
         self._original_styles = [self._itemStyle(item) for item in items]
         # the form is shared with the link style editor, which has an apply button
         self.uiButtonBox.setStandardButtons(QtWidgets.QDialogButtonBox.StandardButton.Cancel | QtWidgets.QDialogButtonBox.StandardButton.Ok)
+        for button in self.uiButtonBox.buttons():
+            # share the whole width
+            size_policy = button.sizePolicy()
+            size_policy.setHorizontalPolicy(QtWidgets.QSizePolicy.Policy.Expanding)
+            size_policy.setHorizontalStretch(1)
+            button.setSizePolicy(size_policy)
         self.uiWidthSpinBox.setRange(1, 1000000)
         self.uiHeightSpinBox.setRange(1, 1000000)
         self.uiColorPushButton.clicked.connect(self._setColorSlot)

@@ -18,6 +18,7 @@
 from ..qt import QtCore, QtWidgets, qslot, QtGui
 from .utils import colorFromSvg
 
+import time
 import uuid
 import logging
 import binascii
@@ -41,9 +42,15 @@ class DrawingItem:
     Base class for non emulation item
     """
 
+    # Timeout of the HTTP client, in seconds
+    REQUEST_TIMEOUT = 120
+
     def __init__(self, project=None, pos=None, drawing_id=None, svg=None, z=0, locked=False, rotation=0, **kws):
         self._id = drawing_id
         self._deleting = False
+        # Time of the request the server has not replied to
+        self._request_time = None
+        self._update_needed = False
         self._allow_snap_to_grid = True
         self._locked = locked
         if self._id is None:
@@ -74,8 +81,10 @@ class DrawingItem:
 
     def create(self):
         if self._project:
+            self._request_time = time.monotonic()
             self._project.post("/drawings", self._createDrawingCallback, body=self.__json__())
 
+    @qslot
     def _createDrawingCallback(self, result, error=False, **kwargs):
         """
         Callback for create.
@@ -85,20 +94,63 @@ class DrawingItem:
         :returns: Boolean success or not
         """
 
+        self._request_time = None
         if error:
             log.error("Error while creating drawing: {}".format(result["message"]))
             return False
         self._id = result["drawing_id"]
-        self.updateDrawingCallback(result)
+        self._requestDone(result)
+
+    def _waitingForServer(self):
+        """
+        Returns either the server has not replied to the last request yet.
+        """
+
+        # there is no callback when a request times out
+        return self._request_time is not None and time.monotonic() - self._request_time < self.REQUEST_TIMEOUT
+
+    def _requestDone(self, result):
+        """
+        Uses the server reply, or saves the changes made while waiting for it.
+
+        :param result: server response
+        """
+
+        if self._update_needed:
+            self.updateDrawing()
+        else:
+            self.updateDrawingCallback(result)
 
     def updateDrawing(self):
         if self._id and not self.deleting() and self._project:
-            self._project.put("/drawings/" + self._id, self.updateDrawingCallback, body=self.__json__(), show_progress=False)
+            if self._waitingForServer():
+                # One request at a time: the server could process this one
+                # first, even before the drawing exists
+                self._update_needed = True
+                return
+            self._update_needed = False
+            self._request_time = time.monotonic()
+            self._project.put("/drawings/" + self._id, self._updateDrawingReplyCallback, body=self.__json__(), show_progress=False)
+
+    @qslot
+    def _updateDrawingReplyCallback(self, result, error=False, **kwargs):
+        """
+        Callback for our own update requests.
+
+        :param result: server response
+        :param error: indicates an error (boolean)
+        """
+
+        self._request_time = None
+        if error:
+            self.updateDrawingCallback(result, error=error, **kwargs)
+        else:
+            self._requestDone(result)
 
     @qslot
     def updateDrawingCallback(self, result, error=False, **kwargs):
         """
-        Callback for update.
+        Callback for update, also called when the server notifies a change.
 
         :param result: server response
         :param error: indicates an error (boolean)
@@ -113,6 +165,9 @@ class DrawingItem:
                 return True
             log.error("Error while updating drawing: {}".format(result["message"]))
             return False
+        if self._waitingForServer():
+            # An older state, the reply has the current one
+            return True
         # The server returns the position it was given: snapping it to the
         # grid again would move a resized drawing away from its other side
         self._setPosWithoutSnapping(QtCore.QPointF(result["x"], result["y"]))

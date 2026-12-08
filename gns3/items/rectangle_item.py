@@ -61,6 +61,7 @@ class RectangleItem(QtWidgets.QGraphicsRectItem, ShapeItem):
         painter.setBrush(self.brush())
         painter.drawRoundedRect(self.rect(), self._rx, self._ry)
         self.drawLayerInfo(painter)
+        self._paintResizeHandles(painter, option)
 
     def toSvg(self):
         """

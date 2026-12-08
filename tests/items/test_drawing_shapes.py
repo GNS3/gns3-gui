@@ -9,6 +9,7 @@ from gns3.dialogs.style_editor_dialog import StyleEditorDialog
 from gns3.dialogs.style_editor_dialog_link import StyleEditorDialogLink
 from gns3.graphics_view import GraphicsView
 from gns3.items.ellipse_item import EllipseItem
+from gns3.items.image_item import ImageItem
 from gns3.items.line_item import LineItem
 from gns3.items.rectangle_item import RectangleItem
 from gns3.qt import QtCore, QtGui, QtWidgets
@@ -234,8 +235,6 @@ def test_resize_shape(canvas, kind, rotation, locked, edge, size):
     opposite = {"left": item.rect().bottomRight(), "top": item.rect().bottomRight()}.get(edge, item.rect().topLeft())
     assert (item.mapToScene(opposite) - fixed).manhattanLength() < 1e-6
     # a single request, when the resize is over
-    item.updateDrawing.assert_not_called()
-    item.setSelected(False)
     item.updateDrawing.assert_called_once()
 
 
@@ -254,8 +253,6 @@ def test_resize_line(canvas, zoom, rotation, end):
     after = ends(item)
     assert after[1 - end] == before[1 - end]
     assert (after[end] - canvas.mapToScene(target)).manhattanLength() <= 1.01
-    item.updateDrawing.assert_not_called()
-    item.setSelected(False)
     item.updateDrawing.assert_called_once()
 
 
@@ -416,11 +413,11 @@ def test_keys_and_server_while_resizing(canvas, kind):
     assert ends(item) == original
 
 
-def test_resize_shape_past_the_opposite_edge_with_the_grid(canvas):
+def test_resize_shape_up_to_the_opposite_edge_with_the_grid(canvas):
     item = add(canvas, "rect")
     canvas._main_window.uiSnapToGridAction.isChecked.return_value = True
-    drag(canvas, canvas.mapFromScene(QtCore.QPointF(199, 50)), canvas.mapFromScene(QtCore.QPointF(-38, 50)))
-    assert ends(item) == (QtCore.QPointF(-37, 0), QtCore.QPointF(0, 100))
+    drag(canvas, canvas.mapFromScene(QtCore.QPointF(1, 50)), canvas.mapFromScene(QtCore.QPointF(238, 50)))
+    assert ends(item) == (QtCore.QPointF(199, 0), QtCore.QPointF(200, 100))
 
 
 @pytest.mark.parametrize("zoom", [0.2, 1, 3])
@@ -462,3 +459,169 @@ def test_double_click_on_a_line(canvas, locked):
     with patch.object(StyleEditorDialog, "exec", return_value=False) as dialog:
         QTest.mouseDClick(canvas.viewport(), LEFT, pos=canvas.mapFromScene(QtCore.QPointF(100, 50)))
     assert dialog.called != locked
+
+
+def test_new_drawing_shows_its_handles(canvas):
+    other = add(canvas, "rect")
+    draw(canvas, "ellipse")
+    assert not other.isSelected()
+    item, = canvas.scene().selectedItems()
+    assert isinstance(item, EllipseItem)
+    assert item.resizeEdgeAt(item.rect().bottomRight()) == "br"
+
+
+def mouse(view, event_type, position, button=LEFT, buttons=LEFT, shift=False):
+    """
+    Sends a mouse event with SHIFT held or not, QTest.mouseMove has no modifiers.
+    """
+
+    modifiers = QtCore.Qt.KeyboardModifier.ShiftModifier if shift else QtCore.Qt.KeyboardModifier.NoModifier
+    event = QtGui.QMouseEvent(event_type, QtCore.QPointF(position), QtCore.QPointF(view.viewport().mapToGlobal(position)),
+                              button, buttons, modifiers)
+    QtWidgets.QApplication.sendEvent(view.viewport(), event)
+
+
+def resize_steps(view, item, grabbed, shifts, cancel):
+    """
+    Resizes a 200x100 item and returns its corners after each step.
+    """
+
+    press, move_, release = (QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseMove, QtCore.QEvent.Type.MouseButtonRelease)
+    none = QtCore.Qt.MouseButton.NoButton
+    item.setSelected(True)
+    item.setFocus()
+    position = view.mapFromScene(item.mapToScene(QtCore.QPointF(*grabbed)))
+    steps = []
+
+    def step():
+        steps.append([(round(point.x(), 6) + 0.0, round(point.y(), 6) + 0.0) for point in item.mapToScene(item._resizeRect())])
+
+    mouse(view, press, position, shift=shifts[0])
+    step()
+    for index, shift in enumerate(shifts):
+        position += QtCore.QPoint(17 * (-1) ** index, 23 - 9 * index)
+        mouse(view, move_, position, button=none, shift=shift)
+        step()
+    # another button, and the keys that rotate a drawing
+    mouse(view, press, position, button=QtCore.Qt.MouseButton.BackButton, buttons=LEFT | QtCore.Qt.MouseButton.BackButton)
+    mouse(view, release, position, button=QtCore.Qt.MouseButton.BackButton)
+    QTest.keyClick(view, QtCore.Qt.Key.Key_P, QtCore.Qt.KeyboardModifier.AltModifier)
+    step()
+    if cancel == "escape":
+        QTest.keyClick(view, QtCore.Qt.Key.Key_Escape)
+    elif cancel == "ungrab":
+        item.ungrabMouse()
+    position += QtCore.QPoint(5, 5)
+    mouse(view, move_, position, button=none, shift=shifts[-1])
+    step()
+    mouse(view, release, position, buttons=none)
+    step()
+    assert not view._dragging
+    return steps
+
+
+@pytest.mark.parametrize("kind", ["rect", "ellipse"])
+@pytest.mark.parametrize("grabbed", [(1, 1), (199, 1), (1, 99), (199, 99), (2, 50), (198, 50), (100, 2), (100, 98)])
+@pytest.mark.parametrize("rotation", [0, 30])
+@pytest.mark.parametrize("shifts", [(False, False, False), (True, True, True), (False, True, False), (True, False, True)])
+@pytest.mark.parametrize("cancel", [None, "escape", "ungrab"])
+def test_shapes_are_resized_like_images(canvas, tmp_path, kind, grabbed, rotation, shifts, cancel):
+    path = str(tmp_path / "image.png")
+    picture = QtGui.QImage(200, 100, QtGui.QImage.Format.Format_RGB32)
+    picture.fill(QtGui.QColor("green"))
+    picture.save(path)
+    image = ImageItem(image_path=path, pos=QtCore.QPointF(10, 10))
+    image.updateDrawing = MagicMock()
+    canvas.scene().addItem(image)
+    image.setRotation(rotation)
+    expected = resize_steps(canvas, image, grabbed, shifts, cancel)
+    canvas.scene().removeItem(image)
+
+    shape = add(canvas, kind)
+    shape.setPos(10, 10)
+    shape.setRotation(rotation)
+    assert resize_steps(canvas, shape, grabbed, shifts, cancel) == expected
+    assert shape.updateDrawing.call_count == image.updateDrawing.call_count == (0 if cancel else 1)
+    if cancel:
+        assert expected[-1] == expected[0]
+
+
+@pytest.mark.parametrize("kind", ["rect", "ellipse"])
+@pytest.mark.parametrize("state", ["unselected", "locked"])
+def test_shape_without_handles(canvas, kind, state):
+    item = add(canvas, kind)
+    item.setSelected(state != "unselected")
+    item.setLocked(state == "locked")
+    drag(canvas, canvas.mapFromScene(QtCore.QPointF(197, 50)), canvas.mapFromScene(QtCore.QPointF(217, 50)))
+    assert item.rect() == QtCore.QRectF(0, 0, 200, 100)
+    assert item.pos() == (QtCore.QPointF() if state == "locked" else QtCore.QPointF(20, 0))
+
+
+@pytest.mark.parametrize("zoom", [0.2, 1, 5])
+@pytest.mark.parametrize("size", [(200, 100), (8, 8), (30, 3)])
+def test_ellipse_handles_only_add_the_corners(canvas, zoom, size):
+    item = add(canvas, "ellipse")
+    item.setWidthAndHeight(*size)
+    canvas.scale(zoom, zoom)
+    item.setSelected(False)
+    ellipse = item.shape()
+    item.setSelected(True)
+    for x in range(41):
+        for y in range(41):
+            point = QtCore.QPointF(size[0] * x / 40, size[1] * y / 40)
+            if ellipse.contains(point):
+                assert item.shape().contains(point)
+    inside = item._resizeMargin() / 2
+    assert item.shape().contains(QtCore.QPointF(inside, inside))
+    item.setLocked(True)
+    assert item.shape() == ellipse
+
+
+def reply(request, item, error=False):
+    """
+    Replies to a request like the server, which returns the state it was given.
+    """
+
+    body = dict(request.call_args.kwargs["body"])
+    request.call_args.args[1]({"message": "error"} if error else dict(body, drawing_id=item.drawing_id()), error=error)
+
+
+def test_one_request_at_a_time(canvas):
+    project = canvas._topology.project()
+    item = canvas.createDrawingItem("rect", 0, 0, 1)
+    item.setWidthAndHeight(50, 50)
+    item.updateDrawing()
+    item.setWidthAndHeight(60, 60)
+    item.updateDrawing()
+    # the drawing does not exist on the server yet
+    project.put.assert_not_called()
+    reply(project.post, item)
+    project.put.assert_called_once()
+    assert item.rect().width() == 60
+    # an older notification
+    item.updateDrawingCallback({"x": 5, "y": 5, "z": 1, "locked": False, "rotation": 0})
+    assert item.pos() == QtCore.QPointF()
+    reply(project.put, item)
+    project.put.assert_called_once()
+    # another client
+    item.updateDrawingCallback({"x": 5, "y": 5, "z": 1, "locked": False, "rotation": 0})
+    assert item.pos() == QtCore.QPointF(5, 5)
+    # an error or a missing reply does not prevent from saving again
+    item.updateDrawing()
+    reply(project.put, item, error=True)
+    item.updateDrawing()
+    item._request_time -= item.REQUEST_TIMEOUT
+    item.updateDrawing()
+    assert project.put.call_count == 4
+
+
+@pytest.mark.parametrize("kind", TOOLS)
+def test_style_editor_buttons_use_the_whole_width(canvas, kind):
+    dialog = StyleEditorDialog(canvas, [add(canvas, kind)])
+    dialog.show()
+    ok, cancel = [dialog.uiButtonBox.button(button) for button in (QtWidgets.QDialogButtonBox.StandardButton.Ok,
+                                                                   QtWidgets.QDialogButtonBox.StandardButton.Cancel)]
+    assert abs(ok.width() - cancel.width()) <= 1
+    left, right = sorted((ok.geometry(), cancel.geometry()), key=lambda geometry: geometry.left())
+    assert left.left() == 0 and right.right() == dialog.uiButtonBox.rect().right()
+    dialog.close()

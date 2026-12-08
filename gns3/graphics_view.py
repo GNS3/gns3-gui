@@ -63,6 +63,7 @@ from .items.rectangle_item import RectangleItem
 from .items.line_item import LineItem
 from .items.ellipse_item import EllipseItem
 from .items.image_item import ImageItem
+from .items.resizable_item import ResizableItem
 from .items.logo_item import  LogoItem
 
 log = logging.getLogger(__name__)
@@ -670,6 +671,10 @@ class GraphicsView(QtWidgets.QGraphicsView):
             return
         if accepted:
             item.create()
+            # show the resize handles
+            self.scene().clearSelection()
+            item.setSelected(True)
+            self.toggleUiDeviceMenu()
         else:
             self._topology.removeDrawing(item)
             self.scene().removeItem(item)
@@ -728,11 +733,11 @@ class GraphicsView(QtWidgets.QGraphicsView):
                 if isinstance(it, LinkItem):
                     it.setHovered(False)
 
-        # SHIFT keeps the aspect ratio when an image is resized, so it does not drag the view from there
-        resizing_image = (not adding_item and isinstance(item, ImageItem) and
-                          item.resizeEdgeAt(item.mapFromScene(self.mapToScene(event.position().toPoint()))) is not None)
+        # SHIFT keeps the aspect ratio when a drawing is resized, so it does not drag the view from there
+        resizing_item = (not adding_item and isinstance(item, ResizableItem) and
+                         item.resizeEdgeAt(item.mapFromScene(self.mapToScene(event.position().toPoint()))) is not None)
 
-        if (event.buttons() == QtCore.Qt.MouseButton.LeftButton and event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier and not resizing_image) or event.buttons() == QtCore.Qt.MouseButton.MiddleButton:
+        if (event.buttons() == QtCore.Qt.MouseButton.LeftButton and event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier and not resizing_item) or event.buttons() == QtCore.Qt.MouseButton.MiddleButton:
             # checks to see if either the middle mouse is pressed
             # or a combination of left mouse button and SHIT key are pressed to start dragging the view
             self._last_mouse_position = self.mapFromGlobal(event.globalPosition())
