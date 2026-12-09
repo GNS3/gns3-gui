@@ -27,9 +27,10 @@ from gns3.ports.ethernet_port import EthernetPort
 from gns3.ports.serial_port import SerialPort
 from gns3.utils.bring_to_front import bring_window_to_front_from_process_name, bring_window_to_front_from_title
 from gns3.utils.normalize_filename import normalize_filename
-from gns3.qt import QtGui, QtCore
+from gns3.qt import QtGui, QtCore, qpartial
 
 from .base_node import BaseNode
+from .items.utils import sceneZValue
 
 import logging
 log = logging.getLogger(__name__)
@@ -553,27 +554,35 @@ class Node(BaseNode):
         self.deleted_signal.emit()
         self._module.removeNode(self)
 
-    def duplicate(self, x, y, z):
+    def duplicate(self, x, y, z, callback=None):
         """
         Duplicates this node.
+
+        :param x: X coordinate of the new node
+        :param y: Y coordinate of the new node
+        :param z: Z coordinate of the new node
+        :param callback: called with the server response
         """
 
         params = {"x": int(x),
                   "y": int(y),
                   "z": int(z)}
 
-        self.post("/duplicate", self._duplicateCallback, body=params, timeout=None, show_progress=False)
+        self.post("/duplicate", qpartial(self._duplicateCallback, callback), body=params, timeout=None, show_progress=False)
 
-    def _duplicateCallback(self, result, error=False, **kwargs):
+    def _duplicateCallback(self, callback, result, error=False, **kwargs):
         """
-        Callback for duplicate (for errors only).
+        Callback for duplicate.
 
+        :param callback: called with the server response
         :param result: server response (dict)
         :param error: indicates an error (boolean)
         """
 
         if error and "message" in result:
             log.error("Error while duplicating {}: {}".format(self.name(), result["message"]))
+        if callback:
+            callback(result, error=error)
 
     def _parseControllerResponse(self, result):
         """
@@ -661,9 +670,9 @@ class Node(BaseNode):
         Sync the remote object with the node_item
         """
 
-        data = {"x": int(node_item.pos().x()),
-                "y": int(node_item.pos().y()),
-                "z": int(node_item.zValue()),
+        data = {"x": int(node_item.scenePos().x()),
+                "y": int(node_item.scenePos().y()),
+                "z": int(sceneZValue(node_item)),
                 "symbol": node_item.symbol(),
                 "locked": node_item.locked()}
 

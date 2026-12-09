@@ -63,3 +63,12 @@ def test_navigation_toolbar_tracks_view_mode(real_main_window):
     window.uiGraphicsView.setNavigationMode('hand')
     assert window.uiHandAction.isChecked()
     assert not window.uiSelectionAction.isChecked()
+
+
+def test_container_actions(real_main_window):
+    window = real_main_window
+    for action, shortcut in ((window.uiCreateContainerAction, "Ctrl+G"), (window.uiUnpackContainerAction, "Ctrl+Shift+G")):
+        assert action in window.uiAnnotateMenu.actions()
+        assert action.shortcut().toString() == shortcut
+    assert window.uiCreateContainerAction in window.uiAnnotationToolBar.actions()
+    assert not window.uiCreateContainerAction.icon().isNull()

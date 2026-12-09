@@ -51,6 +51,7 @@ class Topology(QtCore.QObject):
     """
     node_added_signal = QtCore.Signal(int)
     project_changed_signal = QtCore.Signal()
+    containers_changed_signal = QtCore.Signal()
 
     def __init__(self):
 
@@ -459,6 +460,20 @@ class Topology(QtCore.QObject):
 
         if drawing in self._drawings:
             self._drawings.remove(drawing)
+            self.containers_changed_signal.emit()
+
+    def restoreContainers(self, later=False):
+        """
+        Updates the content of the containers on the scene.
+
+        :param later: wait for the pending notifications (boolean)
+        """
+
+        containers = self._main_window.uiGraphicsView.containers()
+        if later:
+            containers.restoreLater()
+        else:
+            containers.restore()
 
     def getDrawingFromUuid(self, drawing_id):
         """
@@ -603,6 +618,13 @@ class Topology(QtCore.QObject):
                     type = "image"
         except IndexError:
             # If unknow we render it as a raw SVG image
+            type = "image"
+        try:
+            from .items.container_item import readContainer
+            if readContainer(drawing_data["svg"]):
+                type = "container"
+        except ValueError as e:
+            log.error("Container shown as an image: {}".format(e))
             type = "image"
         self._main_window.uiGraphicsView.createDrawingItem(type, drawing_data["x"], drawing_data["y"], drawing_data["z"], locked=drawing_data["locked"], rotation=drawing_data["rotation"], drawing_id=drawing_data["drawing_id"], svg=drawing_data["svg"])
 

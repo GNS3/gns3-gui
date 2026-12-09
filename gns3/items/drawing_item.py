@@ -16,8 +16,9 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 from ..qt import QtCore, QtWidgets, qslot, QtGui
-from .utils import colorFromSvg
+from .utils import addDrawingIdentity, colorFromSvg, sceneZValue, setContainer, setPosWithoutSnapping
 
+import time
 import uuid
 import logging
 import binascii
@@ -41,13 +42,22 @@ class DrawingItem:
     Base class for non emulation item
     """
 
+    # Timeout to create a drawing on the server, in seconds
+    CREATE_TIMEOUT = 120
+
     def __init__(self, project=None, pos=None, drawing_id=None, svg=None, z=0, locked=False, rotation=0, **kws):
         self._id = drawing_id
         self._deleting = False
+        self._created = drawing_id is not None
+        # Time of the creation request the server has not replied to
+        self._create_time = None
+        self._update_needed = False
         self._allow_snap_to_grid = True
         self._locked = locked
         if self._id is None:
             self._id = str(uuid.uuid4())
+        # To find the drawing in its container after the import of a project
+        self._identity = self._id
         self.setFlags(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsFocusable | QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable | QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
 
         from ..main_window import MainWindow
@@ -72,10 +82,38 @@ class DrawingItem:
     def drawing_id(self):
         return self._id
 
+    def identity(self):
+        """
+        Returns the identity of the drawing, it does not change when a project
+        is imported.
+        """
+
+        return self._identity
+
+    def setIdentity(self, identity):
+        """
+        Sets the identity of the drawing.
+
+        :param identity: identity saved in the SVG
+        """
+
+        self._identity = identity
+
+    def _isBeingCreated(self):
+        """
+        Returns either the server has not replied to the creation request yet.
+        """
+
+        # there is no callback when a request times out
+        return self._create_time is not None and time.monotonic() - self._create_time < self.CREATE_TIMEOUT
+
     def create(self):
         if self._project:
+            self._create_time = time.monotonic()
+            self._hash_svg = None  # always send the SVG
             self._project.post("/drawings", self._createDrawingCallback, body=self.__json__())
 
+    @qslot
     def _createDrawingCallback(self, result, error=False, **kwargs):
         """
         Callback for create.
@@ -85,14 +123,30 @@ class DrawingItem:
         :returns: Boolean success or not
         """
 
+        self._create_time = None
         if error:
             log.error("Error while creating drawing: {}".format(result["message"]))
             return False
+        self._created = True
         self._id = result["drawing_id"]
-        self.updateDrawingCallback(result)
+        if self.deleting():
+            # Deleted before the server had created it
+            self._project.delete("/drawings/" + self._id, None)
+        elif self._update_needed:
+            self._update_needed = False
+            self.updateDrawing()
+        else:
+            self.updateDrawingCallback(result)
 
     def updateDrawing(self):
         if self._id and not self.deleting() and self._project:
+            if not self._created:
+                # The server could process the update first
+                if self._isBeingCreated():
+                    self._update_needed = True
+                else:
+                    self.create()
+                return
             self._project.put("/drawings/" + self._id, self.updateDrawingCallback, body=self.__json__(), show_progress=False)
 
     @qslot
@@ -108,13 +162,14 @@ class DrawingItem:
         if error:
             if "doesn't exist" in result.get("message", ""):
                 log.warning("Drawing not found on server, recreating: {}".format(self._id))
-                self._id = None
+                self._created = False
                 self.create()
                 return True
             log.error("Error while updating drawing: {}".format(result["message"]))
             return False
-        self.setPos(QtCore.QPointF(result["x"], result["y"]))
-        self.setZValue(result["z"])
+        # The server returns the position it was given, do not snap it again
+        setPosWithoutSnapping(self, QtCore.QPointF(result["x"], result["y"]), saved=True)
+        self.setZValue(result["z"] - (sceneZValue(self.parentItem()) if self.parentItem() else 0))
         self.setLocked(result["locked"])
         self.setRotation(result["rotation"])
         if "svg" in result:
@@ -168,13 +223,15 @@ class DrawingItem:
     def __json__(self):
         data = {
             "drawing_id": self._id,
-            "x": int(self.pos().x()),
-            "y": int(self.pos().y()),
-            "z": int(self.zValue()),
+            "x": int(self.scenePos().x()),
+            "y": int(self.scenePos().y()),
+            "z": int(sceneZValue(self)),
             "locked": self._locked,
             "rotation": int(self.rotation())
         }
         svg = self.toSvg()
+        if self._identity != self._id or self.parentItem():
+            svg = addDrawingIdentity(svg, self._identity)
         hash_svg = binascii.crc32(svg.encode())
         if hash_svg != self._hash_svg:
             data["svg"] = svg
@@ -223,19 +280,29 @@ class DrawingItem:
         """
 
         self.setDeleting()
+        container = self.parentItem()
+        if container:
+            setContainer(self, None)
         self.scene().removeItem(self)
         from ..topology import Topology
         Topology.instance().removeDrawing(self)
-        if self._id and not skip_controller:
+        # A drawing that is being created is deleted by _createDrawingCallback()
+        if self._created and self._project and not skip_controller:
             self._project.delete("/drawings/" + self._id, None)
+        if container:
+            container.updateDrawing()
 
     def itemChange(self, change, value):
 
         if change == QtWidgets.QGraphicsItem.GraphicsItemChange.ItemPositionChange and self._main_window.uiSnapToGridAction.isChecked() \
                 and self._allow_snap_to_grid:
             grid_size = self._graphics_view.drawingGridSize()
-            value.setX(grid_size * round(value.x() / grid_size))
-            value.setY(grid_size * round(value.y() / grid_size))
+            # the grid is the one of the scene, not of the container
+            origin = self.parentItem().scenePos() if self.parentItem() else QtCore.QPointF()
+            value.setX(grid_size * round((value.x() + origin.x()) / grid_size) - origin.x())
+            value.setY(grid_size * round((value.y() + origin.y()) / grid_size) - origin.y())
+        elif change == QtWidgets.QGraphicsItem.GraphicsItemChange.ItemPositionChange and self.parentItem() and self._allow_snap_to_grid:
+            value = self._graphics_view.containers().snapToCenter(self, value)
 
         if change == QtWidgets.QGraphicsItem.GraphicsItemChange.ItemSelectedChange:
             if not value:

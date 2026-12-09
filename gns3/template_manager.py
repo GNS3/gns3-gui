@@ -17,7 +17,7 @@
 
 import copy
 
-from .qt import QtCore
+from .qt import QtCore, qpartial
 from .controller import Controller
 from .template import Template
 from .utils.server_select import server_select
@@ -185,9 +185,11 @@ class TemplateManager(QtCore.QObject):
                 self.created_signal.emit(template_id)
         self.templates_changed_signal.emit()
 
-    def createNodeFromTemplateId(self, project, template_id, x, y):
+    def createNodeFromTemplateId(self, project, template_id, x, y, callback=None):
         """
         Creates a new node from a template.
+
+        :param callback: called with the server response
         """
 
         for template in self._templates.values():
@@ -211,20 +213,23 @@ class TemplateManager(QtCore.QObject):
             params["compute_id"] = server.id()
 
         self._controller.post("/projects/{project_id}/templates/{template_id}".format(project_id=project.id(), template_id=template_id),
-                              self._createNodeFromTemplateCallback,
+                              qpartial(self._createNodeFromTemplateCallback, callback),
                               params,
                               show_progress=False,
                               timeout=None)
         return True
 
-    def _createNodeFromTemplateCallback(self, result, error=False, **kwargs):
+    def _createNodeFromTemplateCallback(self, callback, result, error=False, **kwargs):
         """
-        Callback to create node from template (for errors only).
+        Callback to create node from template.
+
+        :param callback: called with the server response
         """
 
         if error and "message" in result:
             log.error("Error while creating node from template: {}".format(result["message"]))
-            return
+        if callback:
+            callback(result, error=error)
 
     def is_name_available(self, name):
         """

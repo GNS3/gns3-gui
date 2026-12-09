@@ -23,6 +23,7 @@ from .qt import QtGui, QtCore, QtWidgets, qslot, sip_is_deleted
 from .node import Node
 from .topology import Topology
 from .items.node_item import NodeItem
+from .items.container_item import ContainerItem
 from .items.link_item import LinkItem
 from .packet_capture import PacketCapture
 from .utils import natural_sort_key
@@ -108,7 +109,8 @@ class TopologyNodeItem(QtWidgets.QTreeWidgetItem):
         else:
             self.setText(1, "none")
         self.refreshLinks()
-        self._parent.invisibleRootItem().sortChildren(0, QtCore.Qt.SortOrder.AscendingOrder)
+        self._parent.refreshContainerVisibility()
+        (self.parent() or self._parent.invisibleRootItem()).sortChildren(0, QtCore.Qt.SortOrder.AscendingOrder)
 
     def refreshLinks(self):
         """
@@ -153,8 +155,43 @@ class TopologyNodeItem(QtWidgets.QTreeWidgetItem):
 
         tree = self.treeWidget()
         if not sip_is_deleted(tree):
-            tree.takeTopLevelItem(tree.indexOfTopLevelItem(self))
-            tree.nodes_id.remove(self._node.id())
+            parent = self.parent()
+            if parent:
+                parent.takeChild(parent.indexOfChild(self))
+            else:
+                tree.takeTopLevelItem(tree.indexOfTopLevelItem(self))
+            tree.nodes_id.discard(self._node.id())
+            tree._node_items.pop(self._node.id(), None)
+            tree.refreshContainerVisibility()
+
+    def __lt__(self, otherItem):
+        column = self.treeWidget().sortColumn()
+        return natural_sort_key(str(self.text(column))) < natural_sort_key(str(otherItem.text(column)))
+
+
+class TopologyContainerItem(QtWidgets.QTreeWidgetItem):
+
+    """
+    Custom item for the QTreeWidget instance
+    (topology summary view).
+
+    :param container: ContainerItem instance
+    """
+
+    def __init__(self, container):
+
+        super().__init__()
+        self._container = container
+        self.setIcon(0, QtWidgets.QApplication.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_DirIcon))
+
+    def container(self):
+        """
+        Returns the container.
+
+        :returns: ContainerItem instance
+        """
+
+        return self._container
 
     def __lt__(self, otherItem):
         column = self.treeWidget().sortColumn()
@@ -173,8 +210,11 @@ class TopologySummaryView(QtWidgets.QTreeWidget):
 
         super().__init__(parent)
         self.nodes_id = set()
+        self._node_items = {}
+        self._container_items = {}
         self._topology = Topology.instance()
         self._topology.node_added_signal.connect(self._nodeAddedSlot)
+        self._topology.containers_changed_signal.connect(self.refreshContainers)
         self._topology.project_changed_signal.connect(self._projectChangedSlot)
         self.itemSelectionChanged.connect(self._itemSelectionChangedSlot)
         self.show_only_devices_with_capture = False
@@ -190,17 +230,94 @@ class TopologySummaryView(QtWidgets.QTreeWidget):
 
         self.clear()
 
+    def clear(self):
+        """
+        Removes all the items.
+        """
+
+        super().clear()
+        self.nodes_id.clear()
+        self._node_items.clear()
+        self._container_items.clear()
+
     def refreshAllLinks(self, source_child=None):
         """
         Refreshes all links for all items.
         """
 
-        root = self.invisibleRootItem()
-        for index in range(0, root.childCount()):
-            child = root.child(index)
-            if source_child and source_child == child:
-                continue
-            child.refreshLinks()
+        for child in list(self._node_items.values()):
+            if source_child is not child:
+                child.refreshLinks()
+        self.refreshContainerVisibility()
+
+    def refreshContainerVisibility(self):
+        """
+        Hides the containers without any visible node when the nodes are filtered.
+        """
+
+        filtered = self.show_only_devices_with_capture or self.show_only_devices_with_filters
+        for item in self._container_items.values():
+            item.setHidden(filtered)
+        for item in self._node_items.values():
+            parent = item.parent()
+            while parent and not item.isHidden():
+                parent.setHidden(False)
+                parent = parent.parent()
+
+    @qslot
+    def refreshContainers(self, *args):
+        """
+        Puts the nodes in their container.
+        """
+
+        from .main_window import MainWindow
+        view = MainWindow.instance().uiGraphicsView
+        containers = {}
+        nodes = {}
+        for item in view.scene().items():
+            if isinstance(item, ContainerItem):
+                containers[item] = self._container_items.get(item) or TopologyContainerItem(item)
+            elif isinstance(item, NodeItem) and item.node().id() in self._node_items:
+                nodes[item] = self._node_items[item.node().id()]
+
+        items = list(containers.items()) + list(nodes.items())
+        if (containers.keys() == self._container_items.keys()
+                and all(item.parent() is containers.get(scene_item.parentItem()) for scene_item, item in items)
+                and all(item.text(0) == container.name() for container, item in containers.items())):
+            # e.g. a container has been moved
+            return
+
+        self.blockSignals(True)
+        scroll_position = self.verticalScrollBar().value()
+        current_item = self.currentItem()
+        expanded = [item for item in list(self._container_items.values()) + list(nodes.values()) if item.isExpanded()]
+        expanded.extend(item for container, item in containers.items() if container not in self._container_items)
+        for item in list(self._container_items.values()) + list(nodes.values()):
+            if item.parent():
+                item.parent().removeChild(item)
+            else:
+                self.takeTopLevelItem(self.indexOfTopLevelItem(item))
+        self._container_items = containers
+        for scene_item, item in items:
+            parent = containers.get(scene_item.parentItem())
+            if parent:
+                parent.addChild(item)
+            else:
+                self.addTopLevelItem(item)
+        for container, item in containers.items():
+            item.setText(0, container.name())
+            item.setText(1, "container")
+            item.sortChildren(0, QtCore.Qt.SortOrder.AscendingOrder)
+        self.invisibleRootItem().sortChildren(0, QtCore.Qt.SortOrder.AscendingOrder)
+        for item in expanded:
+            item.setExpanded(True)
+        if current_item and current_item.treeWidget() is self:
+            self.setCurrentItem(current_item)
+        self.refreshContainerVisibility()
+        self.resizeColumnToContents(0)
+        self.executeDelayedItemsLayout()
+        self.verticalScrollBar().setValue(scroll_position)
+        self.blockSignals(False)
 
     @qslot
     def _nodeAddedSlot(self, base_node_id, *args):
@@ -224,7 +341,10 @@ class TopologySummaryView(QtWidgets.QTreeWidget):
         if node.id() in self.nodes_id:
             return
         self.nodes_id.add(node.id())
-        TopologyNodeItem(self, node)
+        self._node_items[node.id()] = TopologyNodeItem(self, node)
+        if self._container_items:
+            # the containers are loaded after the devices
+            self.refreshContainers()
         self.resizeColumnToContents(0)
 
     @qslot
@@ -237,14 +357,21 @@ class TopologySummaryView(QtWidgets.QTreeWidget):
         if current_item:
             from .main_window import MainWindow
             view = MainWindow.instance().uiGraphicsView
+            view.containers().leave()
+            view.scene().clearSelection()
+            if isinstance(current_item, TopologyContainerItem):
+                container = current_item.container()
+                if container.parentItem():
+                    view.containers().enter(container.parentItem())
+                container.setSelected(True)
             for item in view.scene().items():
-                if isinstance(item, NodeItem):
-                    item.setSelected(False)
-                    if isinstance(current_item, TopologyNodeItem) and item.node().id() == current_item.node().id():
-                        item.setSelected(True)
+                if isinstance(item, NodeItem) and isinstance(current_item, TopologyNodeItem) and item.node().id() == current_item.node().id():
+                    if item.parentItem():
+                        view.containers().enter(item.parentItem())
+                    item.setSelected(True)
                 elif isinstance(item, LinkItem):
                     item.setHovered(False)
-                    if not isinstance(current_item, TopologyNodeItem):
+                    if not isinstance(current_item, (TopologyNodeItem, TopologyContainerItem)):
                         link = current_item.data(0, QtCore.Qt.ItemDataRole.UserRole)
                         if item.link() == link:
                             item.setHovered(True)
@@ -254,6 +381,9 @@ class TopologySummaryView(QtWidgets.QTreeWidget):
         """
         When user double click on an element we center the topology on it
         """
+        if isinstance(current_item, TopologyContainerItem):
+            current_item.container().scene().views()[0].centerOn(current_item.container())
+            return
         if current_item != 0:
             from .main_window import MainWindow
             view = MainWindow.instance().uiGraphicsView
@@ -329,7 +459,10 @@ class TopologySummaryView(QtWidgets.QTreeWidget):
         view = MainWindow.instance().uiGraphicsView
         if current_item and not current_item.isHidden():
             menu.addSeparator()
-            if isinstance(current_item, TopologyNodeItem):
+            if isinstance(current_item, TopologyContainerItem):
+                # something else can have been selected on the scene
+                self._itemSelectionChangedSlot()
+            if isinstance(current_item, (TopologyNodeItem, TopologyContainerItem)):
                 view.populateDeviceContextualMenu(menu)
             else:
                 link = current_item.data(0, QtCore.Qt.ItemDataRole.UserRole)
@@ -426,9 +559,13 @@ class TopologySummaryView(QtWidgets.QTreeWidget):
         # only deleting a link or node is supported for now
         if event.key() == QtCore.Qt.Key.Key_Delete:
             current_item = self.currentItem()
-            if isinstance(current_item, TopologyNodeItem):
+            if isinstance(current_item, TopologyContainerItem):
+                # something else can have been selected on the scene
+                self._itemSelectionChangedSlot()
+                view.deleteActionSlot()
+            elif isinstance(current_item, TopologyNodeItem):
                 current_item.node().delete()
-            else:
+            elif current_item:
                 link = current_item.data(0, QtCore.Qt.ItemDataRole.UserRole)
                 for item in view.scene().items():
                     if isinstance(item, LinkItem) and item.link() == link:
