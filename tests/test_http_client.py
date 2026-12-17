@@ -69,7 +69,7 @@ def test_get_connected(http_client, http_request, network_manager, response):
 
     http_client.sendRequest("GET", "/test", callback)
     http_request.assert_called_with(QtCore.QUrl("http://127.0.0.1:3080/v3/test"))
-    http_request.setHeader.assert_any_call(QtNetwork.QNetworkRequest.UserAgentHeader, f"GNS3 QT Client v{__version__}")
+    http_request.setHeader.assert_any_call(QtNetwork.QNetworkRequest.KnownHeaders.UserAgentHeader, f"GNS3 QT Client v{__version__}")
     assert network_manager.sendCustomRequest.called
     args, kwargs = network_manager.sendCustomRequest.call_args
     assert args[0] == http_request
@@ -98,7 +98,7 @@ def test_get_connected_auth(http_client, http_request, network_manager, response
     http_client.sendRequest("GET", "/test", callback)
     http_request.assert_called_with(QtCore.QUrl("http://127.0.0.1:3080/v3/test"))
     http_request.setRawHeader.assert_any_call(b"Authorization", "Bearer {}".format(http_client._jwt_token).encode())
-    http_request.setHeader.assert_any_call(QtNetwork.QNetworkRequest.UserAgentHeader, f"GNS3 QT Client v{__version__}")
+    http_request.setHeader.assert_any_call(QtNetwork.QNetworkRequest.KnownHeaders.UserAgentHeader, f"GNS3 QT Client v{__version__}")
     assert network_manager.sendCustomRequest.called
     args, kwargs = network_manager.sendCustomRequest.call_args
     assert args[0] == http_request

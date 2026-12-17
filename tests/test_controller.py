@@ -44,8 +44,10 @@ def test_http_query_forwarded_to_http_client(controller):
 
 def test_connected(controller):
     callback = MagicMock()
+    controller._startListenNotifications = MagicMock()
     controller.connected_signal.connect(callback)
     assert controller.connected() is False
     controller._httpClientConnectedSlot()
     assert controller.connected() is True
     assert callback.called
+    controller._startListenNotifications.assert_called_once_with()

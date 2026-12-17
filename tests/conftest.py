@@ -33,13 +33,11 @@ def reset_modules():
 
     from gns3.ports.port import Port
     from gns3.modules.vpcs.vpcs_node import VPCSNode
-    from gns3.modules.virtualbox.virtualbox_vm import VirtualBoxVM
     from gns3.modules.iou.iou_device import IOUDevice
     from gns3.compute_manager import ComputeManager
 
     ComputeManager.reset()
     VPCSNode.reset()
-    VirtualBoxVM.reset()
     IOUDevice.reset()
 
 
@@ -104,26 +102,6 @@ def iou_device(local_server, project):
     device._settings = settings
     device.setInitialized(True)
     return device
-
-
-@pytest.fixture
-def virtualbox_vm(local_server, project):
-
-    from gns3.modules.virtualbox.virtualbox_vm import VirtualBoxVM
-    from gns3.modules.virtualbox import VirtualBox
-
-    vm = VirtualBoxVM(VirtualBox(), local_server, project)
-    vm._node_id = str(uuid.uuid4())
-    vm._settings = {"name": "VBOX1",
-                    "vmname": "VBOX1",
-                    "console": None,
-                    "adapters": 0,
-                    "ram": 0,
-                    "use_any_adapter": False,
-                    "adapter_type": "Intel PRO/1000 MT Desktop (82540EM)",
-                    "headless": False}
-    vm.setInitialized(True)
-    return vm
 
 
 @pytest.fixture
