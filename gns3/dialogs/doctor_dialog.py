@@ -27,7 +27,6 @@ from gns3.ui.doctor_dialog_ui import Ui_DoctorDialog
 from gns3.local_server import LocalServer
 from gns3.local_config import LocalConfig
 from gns3 import version
-from gns3.modules.vmware import VMware
 
 import logging
 log = logging.getLogger(__name__)
@@ -97,13 +96,6 @@ class DoctorDialog(QtWidgets.QDialog, Ui_DoctorDialog):
 
         if int(psutil.virtual_memory().available / (1024 * 1024)) < 600:
             return (2, "You have less than 600MB of available virtual memory, this could prevent nodes to start")
-        return (0, None)
-
-    def checkVmrun(self):
-        """Checking if vmrun is installed"""
-        vmrun = VMware.instance().findVmrun()
-        if len(vmrun) == 0:
-            return (1, "The vmrun executable could not be found, VMware VMs cannot be used")
         return (0, None)
 
     def check64Bit(self):
