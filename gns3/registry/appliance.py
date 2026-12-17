@@ -69,7 +69,7 @@ class Appliance(collections.abc.Mapping):
             # we only support registry version 9 and below
             raise ApplianceError("Registry version {} is not supported in this version of GNS3".format(self._registry_version))
 
-        if self._registry_version > 8:
+        if self._registry_version >= 8:
             # registry version 8 and 9 have a different schema with support for multiple settings sets
             appliance_file = f"appliance_v{self._registry_version}.json"
         else:

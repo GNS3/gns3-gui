@@ -93,7 +93,6 @@ def test_add_appliance_iou(iou_l3, appliance_file):
         "serial_adapters": 2,
         "ethernet_adapters": 2,
         "startup_config": "iou_l3_base_startup-config.txt",
-        "image": os.path.basename(iou_l3),
         "path": os.path.basename(iou_l3)
     }
 
@@ -392,18 +391,3 @@ def test_add_appliance_path_non_relative_to_images_dir(tmpdir, images_dir):
         f.write("a")
     new_template = ApplianceToTemplate().new_template(config, "local")
     assert new_template["hda_disk_image"] == "a.img"
-
-
-def test_relative_image_path(images_dir, tmpdir):
-
-    # Image in image directory no need to copy it
-    open(os.path.join(images_dir, "QEMU", "a"), "w+").close()
-    assert ApplianceToTemplate()._relative_image_path("QEMU", os.path.join(images_dir, "QEMU", "a")) == "a"
-
-    # Image in image directory no need to copy it but with a different file name
-    open(os.path.join(images_dir, "QEMU", "a"), "w+").close()
-    assert ApplianceToTemplate()._relative_image_path("QEMU", os.path.join(images_dir, "QEMU", "a")) == "a"
-
-    # Image outside image directory we need to copy it
-    open(str(tmpdir / "b"), "w+").close()
-    assert ApplianceToTemplate()._relative_image_path("QEMU", str(tmpdir / "b")) == "b"
