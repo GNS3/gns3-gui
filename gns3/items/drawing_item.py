@@ -18,6 +18,7 @@
 from ..qt import QtCore, QtWidgets, qslot, QtGui
 from .utils import colorFromSvg
 
+import time
 import uuid
 import logging
 import binascii
@@ -41,9 +42,15 @@ class DrawingItem:
     Base class for non emulation item
     """
 
+    # Timeout of the HTTP client, in seconds
+    REQUEST_TIMEOUT = 120
+
     def __init__(self, project=None, pos=None, drawing_id=None, svg=None, z=0, locked=False, rotation=0, **kws):
         self._id = drawing_id
         self._deleting = False
+        # Time of the request the server has not replied to
+        self._request_time = None
+        self._update_needed = False
         self._allow_snap_to_grid = True
         self._locked = locked
         if self._id is None:
@@ -74,8 +81,10 @@ class DrawingItem:
 
     def create(self):
         if self._project:
+            self._request_time = time.monotonic()
             self._project.post("/drawings", self._createDrawingCallback, body=self.__json__())
 
+    @qslot
     def _createDrawingCallback(self, result, error=False, **kwargs):
         """
         Callback for create.
@@ -85,20 +94,63 @@ class DrawingItem:
         :returns: Boolean success or not
         """
 
+        self._request_time = None
         if error:
             log.error("Error while creating drawing: {}".format(result["message"]))
             return False
         self._id = result["drawing_id"]
-        self.updateDrawingCallback(result)
+        self._requestDone(result)
+
+    def _waitingForServer(self):
+        """
+        Returns either the server has not replied to the last request yet.
+        """
+
+        # there is no callback when a request times out
+        return self._request_time is not None and time.monotonic() - self._request_time < self.REQUEST_TIMEOUT
+
+    def _requestDone(self, result):
+        """
+        Uses the server reply, or saves the changes made while waiting for it.
+
+        :param result: server response
+        """
+
+        if self._update_needed:
+            self.updateDrawing()
+        else:
+            self.updateDrawingCallback(result)
 
     def updateDrawing(self):
         if self._id and not self.deleting() and self._project:
-            self._project.put("/drawings/" + self._id, self.updateDrawingCallback, body=self.__json__(), show_progress=False)
+            if self._waitingForServer():
+                # One request at a time: the server could process this one
+                # first, even before the drawing exists
+                self._update_needed = True
+                return
+            self._update_needed = False
+            self._request_time = time.monotonic()
+            self._project.put("/drawings/" + self._id, self._updateDrawingReplyCallback, body=self.__json__(), show_progress=False)
+
+    @qslot
+    def _updateDrawingReplyCallback(self, result, error=False, **kwargs):
+        """
+        Callback for our own update requests.
+
+        :param result: server response
+        :param error: indicates an error (boolean)
+        """
+
+        self._request_time = None
+        if error:
+            self.updateDrawingCallback(result, error=error, **kwargs)
+        else:
+            self._requestDone(result)
 
     @qslot
     def updateDrawingCallback(self, result, error=False, **kwargs):
         """
-        Callback for update.
+        Callback for update, also called when the server notifies a change.
 
         :param result: server response
         :param error: indicates an error (boolean)
@@ -113,12 +165,58 @@ class DrawingItem:
                 return True
             log.error("Error while updating drawing: {}".format(result["message"]))
             return False
-        self.setPos(QtCore.QPointF(result["x"], result["y"]))
+        if self._waitingForServer():
+            # An older state, the reply has the current one
+            return True
+        # The server returns the position it was given: snapping it to the
+        # grid again would move a resized drawing away from its other side
+        self.setPosWithoutSnapping(QtCore.QPointF(result["x"], result["y"]))
         self.setZValue(result["z"])
         self.setLocked(result["locked"])
         self.setRotation(result["rotation"])
         if "svg" in result:
             self.fromSvg(result["svg"])
+
+    def setPosWithoutSnapping(self, position):
+        """
+        Moves the drawing without snapping it to the grid.
+
+        :param position: new position
+        """
+
+        allowed = self._allow_snap_to_grid
+        self._allow_snap_to_grid = False
+        try:
+            self.setPos(position)
+        finally:
+            self._allow_snap_to_grid = allowed
+
+    def rotateAroundCenter(self, rotation):
+        """
+        Rotates the drawing, its center stays where it is.
+
+        Qt and the saved projects rotate a drawing around its top left corner,
+        so the position is changed instead of the rotation origin: the drawings
+        that are already rotated do not move.
+
+        :param rotation: new rotation
+        """
+
+        center = self.boundingRect().center()
+        before = self.mapToParent(center)
+        self.setRotation(rotation)
+        self.setPosWithoutSnapping(self.pos() + before - self.mapToParent(center))
+
+    def _viewScale(self):
+        """
+        Returns the zoom level of the view showing the drawing.
+        """
+
+        scene = self.scene()
+        views = scene.views() if scene else []
+        if not views:
+            return 1
+        return max(0.01, views[0].transform().m11())
 
     def handleKeyPressEvent(self, event):
         """
@@ -132,14 +230,14 @@ class DrawingItem:
         if key in (QtCore.Qt.Key.Key_P, QtCore.Qt.Key.Key_Plus, QtCore.Qt.Key.Key_Equal) and modifiers & QtCore.Qt.KeyboardModifier.AltModifier \
                 or key == QtCore.Qt.Key.Key_Plus and modifiers & QtCore.Qt.KeyboardModifier.AltModifier and modifiers & QtCore.Qt.KeyboardModifier.KeypadModifier:
             if self.rotation() == 0:
-                self.setRotation(359)
+                self.rotateAroundCenter(359)
             else:
-                self.setRotation(self.rotation() - 1)
+                self.rotateAroundCenter(self.rotation() - 1)
             return True
         elif key in (QtCore.Qt.Key.Key_M, QtCore.Qt.Key.Key_Minus) and modifiers & QtCore.Qt.KeyboardModifier.AltModifier \
                 or key == QtCore.Qt.Key.Key_Minus and modifiers & QtCore.Qt.KeyboardModifier.AltModifier and modifiers & QtCore.Qt.KeyboardModifier.KeypadModifier:
             if self.rotation() < 360.0:
-                self.setRotation(self.rotation() + 1)
+                self.rotateAroundCenter(self.rotation() + 1)
                 return True
         elif modifiers & QtCore.Qt.KeyboardModifier.AltModifier:
             self._allow_snap_to_grid = False
@@ -168,8 +266,8 @@ class DrawingItem:
     def __json__(self):
         data = {
             "drawing_id": self._id,
-            "x": int(self.pos().x()),
-            "y": int(self.pos().y()),
+            "x": round(self.pos().x()),
+            "y": round(self.pos().y()),
             "z": int(self.zValue()),
             "locked": self._locked,
             "rotation": int(self.rotation())
@@ -276,7 +374,7 @@ class DrawingItem:
         style = ""
         pen = self.pen()
         if hasattr(self, "brush"):  # Line don't have a brush
-            element.set("fill", "#{}".format(hex(self.brush().color().rgba())[4:]))
+            element.set("fill", self.brush().color().name())
             element.set("fill-opacity", str(self.brush().color().alphaF()))
 
         dasharray = self.QT_DASH_TO_SVG[pen.style()]
@@ -287,7 +385,9 @@ class DrawingItem:
         else:
             element.set("stroke-dasharray", dasharray)
         element.set("stroke-width", str(pen.width()))
-        element.set("stroke", "#" + hex(pen.color().rgba())[4:])
+        element.set("stroke", pen.color().name())
+        if pen.color().alpha() != 255:
+            element.set("stroke-opacity", str(pen.color().alphaF()))
         return element
 
     def _penFromSVGElement(self, svg):
@@ -300,7 +400,10 @@ class DrawingItem:
         if svg.get("stroke-width"):
             pen.setWidth(int(svg.get("stroke-width")))
         if svg.get("stroke"):
-            pen.setColor(colorFromSvg(svg.get("stroke")))
+            color = colorFromSvg(svg.get("stroke"))
+            if svg.get("stroke-opacity"):
+                color.setAlphaF(float(svg.get("stroke-opacity")))
+            pen.setColor(color)
         # Map SVG stroke style (border of the element to the Qt version)
         if not svg.get("stroke"):
             pen.setStyle(QtCore.Qt.PenStyle.NoPen)

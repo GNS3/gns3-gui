@@ -63,6 +63,7 @@ class StyleEditorDialogLink(QtWidgets.QDialog, Ui_StyleEditorDialog):
         self.uiCornerRadiusSpinBox.hide()
         self.uiRotationLabel.hide()
         self.uiRotationSpinBox.hide()
+        self.uiKeepAspectRatioCheckBox.hide()
 
         link.setHovered(False)  # make sure we use the right style
         pen = link.pen()
