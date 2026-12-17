@@ -719,6 +719,21 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._topology.removeDrawing(item)
             self.scene().removeItem(item)
 
+    def _linkDestinationAt(self, position):
+        """
+        Returns the item under the mouse when choosing the destination of a
+        link. The end of the link being added follows the mouse and can be
+        above the node, when the node is inside a container.
+
+        :param position: position in the view
+        :returns: QGraphicsItem instance or None
+        """
+
+        for item in self.items(position):
+            if self._newlink is None or (item is not self._newlink and not self._newlink.isAncestorOf(item)):
+                return item
+        return None
+
     def mousePressEvent(self, event):
         """
         Handles all mouse press events.
@@ -768,7 +783,10 @@ class GraphicsView(QtWidgets.QGraphicsView):
         is_not_link = True
         is_not_logo = True
 
-        item = self.itemAt(event.position().toPoint())
+        if self._adding_link and event.button() == QtCore.Qt.MouseButton.LeftButton:
+            item = self._linkDestinationAt(event.position().toPoint())
+        else:
+            item = self.itemAt(event.position().toPoint())
         if not self._adding_link:
             item = self._containers.target(item)
         if item and sip.isdeleted(item):

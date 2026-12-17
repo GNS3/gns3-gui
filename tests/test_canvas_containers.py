@@ -24,6 +24,8 @@ from gns3.dialogs.container_dialog import ContainerDialog
 from gns3.items.container_item import ContainerItem
 from gns3.items.ethernet_link_item import EthernetLinkItem
 from gns3.items.label_item import LabelItem
+from gns3.items.node_item import NodeItem
+from gns3.items.utils import sceneZValue
 from gns3.main_window import MainWindow
 from gns3.node import Node
 from gns3.qt import QtCore, QtGui, QtWidgets
@@ -414,6 +416,78 @@ def test_links_do_not_cover_the_nodes(view, both):
             assert view.itemAt(center(view, node)) is node
         assert view.itemAt((center(view, nodes[0]) + center(view, nodes[1])) / 2) is item
         view.scene().removeItem(item)
+
+
+def test_link_being_added_is_above_the_container(view):
+
+    nodes = [addNode(view, 0, 0), addNode(view, 300, 0)]
+    container = addContainer(view, nodes)
+    # a container that hides what is below it
+    container.setStyle(dict(container.style(), color="#ffff0000"))
+    with patch.object(EthernetLinkItem, "_computeMultiLink", return_value=0):
+        item = EthernetLinkItem(nodes[0], MagicMock(), view.mapToScene(center(view, nodes[1])), None, adding_flag=True)
+        view.scene().addItem(item)
+        # drawn above the container, but below the nodes
+        item.setMousePoint(view.mapToScene(center(view, nodes[1])))
+        assert container.zValue() < item.zValue() < sceneZValue(nodes[0])
+        # the same layer as once it is added
+        assert item.zValue() == 0.5
+        view.scene().removeItem(item)
+
+
+def linkPort():
+    port = MagicMock()
+    port.link.return_value = None
+    return port
+
+
+@pytest.mark.parametrize("link_type", ["Ethernet", "Serial"])
+@pytest.mark.parametrize("editing", [False, True])
+@pytest.mark.parametrize("ends", ["outside_to_inside", "inside_to_outside", "inside_to_inside", "inside_to_nested", "outside_to_outside"])
+def test_add_a_link(view, link_type, editing, ends):
+
+    outside = [addNode(view, 0, 300), addNode(view, 300, 300)]
+    inside = [addNode(view, 0, 0), addNode(view, 300, 0)]
+    nested = addNode(view, 150, 100)
+    container = addContainer(view, inside + [addContainer(view, [nested], "Inner")])
+    # a container that hides what is below it
+    container.setStyle(dict(container.style(), color="#ffff0000"))
+    if editing:
+        view.containers().enter(container)
+    source, destination = {"outside_to_inside": (outside[0], inside[0]), "inside_to_outside": (inside[0], outside[0]),
+                           "inside_to_inside": (inside[0], inside[1]), "inside_to_nested": (inside[0], nested),
+                           "outside_to_outside": outside}[ends]
+    view.addingLinkSlot(True)
+
+    def port(*args):
+        port = linkPort()
+        port.linkType.return_value = link_type
+        return port
+
+    with patch.object(NodeItem, "connectToPort", side_effect=port), patch.object(view, "addLink") as add_link:
+        QTest.mouseClick(view.viewport(), LEFT, pos=center(view, source))
+        # the link being added follows the mouse, it is under the second click
+        QTest.mouseMove(view.viewport(), center(view, destination))
+        view._newlink.setMousePoint(view.mapToScene(center(view, destination)))
+        QTest.mouseClick(view.viewport(), LEFT, pos=center(view, destination))
+    assert add_link.call_count == 1
+    assert add_link.call_args.args[0] is source.node() and add_link.call_args.args[2] is destination.node()
+
+
+def test_right_click_cancels_the_link_being_added(view):
+
+    nodes = [addNode(view, 0, 0), addNode(view, 300, 0)]
+    container = addContainer(view, nodes)
+    view.addingLinkSlot(True)
+    with patch.object(NodeItem, "connectToPort", return_value=linkPort()):
+        QTest.mouseClick(view.viewport(), LEFT, pos=center(view, nodes[0]))
+    assert view._newlink is not None
+    end = view.mapFromScene(container.mapToScene(container.rect().center()))
+    view._newlink.setMousePoint(view.mapToScene(end))
+    with patch.object(QtWidgets.QApplication, "sendEvent") as send:
+        QTest.mouseClick(view.viewport(), QtCore.Qt.MouseButton.RightButton, pos=end)
+    assert any(isinstance(call.args[1], QtGui.QKeyEvent) and call.args[1].key() == QtCore.Qt.Key.Key_Escape
+               for call in send.call_args_list)
 
 
 def test_notifications_wait_for_the_end_of_a_drag(view):

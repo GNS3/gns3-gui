@@ -443,7 +443,11 @@ class LinkItem(QtWidgets.QGraphicsPathItem):
         """
 
         # links must always be below node items on the scene
-        if not self._adding_flag:
+        if self._adding_flag:
+            # on the same layer as once it is added, so it is above the
+            # container of its source node
+            self.setZValue(sceneZValue(self._source_item) - 0.5)
+        else:
             min_zvalue = min([sceneZValue(self._source_item), sceneZValue(self._destination_item)])
             self.setZValue(min_zvalue - 0.5)
 
@@ -486,11 +490,12 @@ class LinkItem(QtWidgets.QGraphicsPathItem):
         """
 
         path = QtGui.QPainterPath()
-        if not self._adding_flag:
-            for item in (self._source_item, self._destination_item):
-                if item.parentItem():
-                    path.addPolygon(self.mapFromItem(item, item.boundingRect()))
-                    path.closeSubpath()
+        # there is no destination node while the link is being added
+        items = (self._source_item,) if self._adding_flag else (self._source_item, self._destination_item)
+        for item in items:
+            if item.parentItem():
+                path.addPolygon(self.mapFromItem(item, item.boundingRect()))
+                path.closeSubpath()
         return path
 
     def _paintPath(self, painter, option, widget):
