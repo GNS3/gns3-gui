@@ -30,7 +30,7 @@ QEMU_VM_SETTINGS = {
     "name": "",
     "default_name_format": "{name}-{0}",
     "usage": "",
-    "symbol": "qemu_guest",
+    "symbol": ":/symbols/client_vm.svg",
     "category": Node.end_devices,
     "port_name_format": "Ethernet{0}",
     "port_segment_size": 0,

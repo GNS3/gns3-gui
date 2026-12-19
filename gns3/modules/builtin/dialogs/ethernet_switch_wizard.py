@@ -57,7 +57,7 @@ class EthernetSwitchWizard(VMWizard, Ui_EthernetSwitchWizard):
                           "ethertype": "0x8100"})
 
         settings = {"name": self.uiNameLineEdit.text(),
-                    "symbol": "ethernet_switch",
+                    "symbol": ":/symbols/switch.svg",
                     "category": Node.switches,
                     "compute_id": self._compute_id,
                     "ports_mapping": ports}
