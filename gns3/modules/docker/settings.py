@@ -29,7 +29,7 @@ DOCKER_SETTINGS = {
 DOCKER_CONTAINER_SETTINGS = {
     "default_name_format": "{name}-{0}",
     "usage": "",
-    "symbol": "docker_guest",
+    "symbol": ":/symbols/docker.svg",
     "category": Node.end_devices,
     "start_command": "",
     "name": "",
