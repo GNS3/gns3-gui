@@ -65,6 +65,9 @@ from .items.ellipse_item import EllipseItem
 from .items.image_item import ImageItem
 from .items.resizable_item import ResizableItem
 from .items.logo_item import  LogoItem
+from .items.container_item import ContainerItem, itemReference
+from .items.utils import drawingIdentity, setContainer, setPosWithoutSnapping
+from .canvas_containers import CanvasContainers
 
 log = logging.getLogger(__name__)
 
@@ -110,6 +113,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
         self._pan_origin = None
         self._pan_moved = False
         self._dragging = False
+        self._containers = CanvasContainers(self)
+        self._container_cursor = False
         self._grid_size = 75
         self._drawing_grid_size = 25
         self._drawing_grid_color = self.DEFAULT_DRAWING_GRID_COLOR
@@ -127,6 +132,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         # set the custom flags for this view
         self.setDragMode(QtWidgets.QGraphicsView.DragMode.RubberBandDrag)
         self.setCursor(QtCore.Qt.CursorShape.OpenHandCursor)
+        self.setMouseTracking(True)  # to show the resize cursor of the containers
         self.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         self.setTransformationAnchor(QtWidgets.QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QtWidgets.QGraphicsView.ViewportAnchor.AnchorViewCenter)
@@ -135,6 +141,33 @@ class GraphicsView(QtWidgets.QGraphicsView):
         self._import_config_directory = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.StandardLocation.DocumentsLocation)
         self._export_config_directory = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.StandardLocation.DocumentsLocation)
         self._local_addresses = ['0.0.0.0', '127.0.0.1', 'localhost', '::1', '0:0:0:0:0:0:0:1', '::', QtNetwork.QHostInfo.localHostName()]
+
+    def containers(self):
+        """
+        Returns the containers of this view.
+
+        :returns: CanvasContainers instance
+        """
+
+        return self._containers
+
+    def topology(self):
+        """
+        Returns the topology shown by this view.
+
+        :returns: Topology instance
+        """
+
+        return self._topology
+
+    def showMessage(self, message):
+        """
+        Shows a message in the status bar.
+
+        :param message: text, empty to clear the status bar
+        """
+
+        self._main_window.uiStatusBar.showMessage(message)
 
     def setSceneSize(self, width, height):
         rect = QtCore.QRectF(-(width / 2), -(height / 2), width, height)
@@ -216,6 +249,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
 
         self._cancelDrawing()
         # clear all objects on the scene
+        self._containers.reset()
         self.scene().clear()
 
         # reset zoom / scale
@@ -260,6 +294,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
 
         if enabled:
             self._cancelAddingItem()
+            self._containers.cancelSelection()
             self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
         else:
             if self._newlink and self._newlink in self.scene().items():
@@ -305,6 +340,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
 
         self._cancelAddingItem()
         if state:
+            self._containers.cancelSelection()
             self._adding_note = True
             self._main_window.uiAddNoteAction.setChecked(True)
             self.setCursor(QtCore.Qt.CursorShape.IBeamCursor)
@@ -318,6 +354,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
 
         self._cancelAddingItem()
         if state:
+            self._containers.cancelSelection()
             self._adding_rectangle = True
             self._main_window.uiDrawRectangleAction.setChecked(True)
             self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
@@ -332,6 +369,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
 
         self._cancelAddingItem()
         if state:
+            self._containers.cancelSelection()
             self._adding_ellipse = True
             self._main_window.uiDrawEllipseAction.setChecked(True)
             self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
@@ -346,6 +384,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
 
         self._cancelAddingItem()
         if state:
+            self._containers.cancelSelection()
             self._adding_line = True
             self._main_window.uiDrawLineAction.setChecked(True)
             self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
@@ -568,6 +607,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
         self.scene().setSelectionArea(path, self.viewportTransform())
         for item in self._selection_previous:
             item.setSelected(True)
+        self._containers.updateSelection()
 
     def _endSelectionRectangle(self, restore=False):
         if self._selection_band is not None:
@@ -679,6 +719,21 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._topology.removeDrawing(item)
             self.scene().removeItem(item)
 
+    def _linkDestinationAt(self, position):
+        """
+        Returns the item under the mouse when choosing the destination of a
+        link. The end of the link being added follows the mouse and can be
+        above the node, when the node is inside a container.
+
+        :param position: position in the view
+        :returns: QGraphicsItem instance or None
+        """
+
+        for item in self.items(position):
+            if self._newlink is None or (item is not self._newlink and not self._newlink.isAncestorOf(item)):
+                return item
+        return None
+
     def mousePressEvent(self, event):
         """
         Handles all mouse press events.
@@ -696,7 +751,17 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._selection_before_press = self.scene().selectedItems()
             event.accept()
             return
-        if (self._navigation_mode == "hand" and not adding_item and
+        if not adding_item and event.button() == QtCore.Qt.MouseButton.LeftButton:
+            if self._containers.startResize(event.position().toPoint()):
+                self._updateContainerCursor(event.position().toPoint())
+                event.accept()
+                return
+            if not event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier:
+                self._containers.startSelection()
+                editing = self._containers.editing()
+                if editing and not editing.contains(editing.mapFromScene(self.mapToScene(event.position().toPoint()))):
+                    self._containers.leave()
+        if (self._navigation_mode == "hand" and not adding_item and not self._containers.selectionPending() and
                 event.button() == QtCore.Qt.MouseButton.LeftButton and
                 not event.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier and
                 self.itemAt(event.position().toPoint()) is None):
@@ -718,7 +783,12 @@ class GraphicsView(QtWidgets.QGraphicsView):
         is_not_link = True
         is_not_logo = True
 
-        item = self.itemAt(event.position().toPoint())
+        if self._adding_link and event.button() == QtCore.Qt.MouseButton.LeftButton:
+            item = self._linkDestinationAt(event.position().toPoint())
+        else:
+            item = self.itemAt(event.position().toPoint())
+        if not self._adding_link:
+            item = self._containers.target(item)
         if item and sip.isdeleted(item):
             return
         elif not item:
@@ -779,6 +849,10 @@ class GraphicsView(QtWidgets.QGraphicsView):
         else:
             super().mousePressEvent(event)
 
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and not self._adding_link:
+            self._containers.updateSelection()
+            # a link above a node does not receive the mouse events
+            self._containers.startDrag(self._containers.target(self.scene().mouseGrabberItem()))
         self.toggleUiDeviceMenu()
 
     def contextMenuEvent(self, event):
@@ -798,6 +872,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
         is_not_logo = True
 
         item = self.itemAt(event.pos())
+        if not self._adding_link:
+            item = self._containers.target(item)
         if item and sip.isdeleted(item):
             return
 
@@ -872,6 +948,12 @@ class GraphicsView(QtWidgets.QGraphicsView):
             event.accept()
             return
 
+        if self._containers.resizing():
+            self._containers.finishResize()
+            self._updateContainerCursor(event.position().toPoint())
+            event.accept()
+            return
+
         for item in self.scene().selectedItems():
             if isinstance(item, NodeItem):
                 item.mouseRelease()
@@ -882,12 +964,14 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._dragging = False
             self._restoreNavigationCursor()
         else:
-            item = self.itemAt(event.position().toPoint())
+            item = self._containers.target(self.itemAt(event.position().toPoint()))
             if item is not None and not (event.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier):
                 item.setSelected(True)
             super().mouseReleaseEvent(event)
 
+        self._containers.finishDrag()
         self.toggleUiDeviceMenu()
+        self._containers.finishSelection()
 
     def wheelEvent(self, event):
         """
@@ -960,6 +1044,21 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._cancelDrawing()
             event.accept()
             return
+        if event.key() == QtCore.Qt.Key.Key_Escape:
+            if self._containers.resizing():
+                self._containers.cancelResize()
+                self._updateContainerCursor(None)
+                event.accept()
+                return
+            if self._containers.selectionPending():
+                self._containers.cancelSelection()
+                event.accept()
+                return
+            if self._containers.editing():
+                self._containers.leave()
+                self.scene().clearSelection()
+                event.accept()
+                return
         if event.key() == QtCore.Qt.Key.Key_Delete:
             # check if we are editing an LabelItem instance, then send the delete key event to it
             for item in self.scene().selectedItems():
@@ -1003,6 +1102,14 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._updateSelectionRectangle(event.position().toPoint())
             event.accept()
             return
+        if self._containers.resizing():
+            self._containers.updateResize(event.position().toPoint(), bool(event.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier))
+            event.accept()
+            return
+        if not event.buttons() and self._updateContainerCursor(event.position().toPoint()):
+            # QGraphicsView would restore this cursor after the one of an item
+            event.accept()
+            return
 
         if self._dragging:
             # This if statement event checks to see if the user is dragging the scene
@@ -1040,6 +1147,30 @@ class GraphicsView(QtWidgets.QGraphicsView):
                 for child in item.childItems():
                     child.update()
             super().mouseMoveEvent(event)
+            self._containers.updateDrag()
+
+    def _updateContainerCursor(self, position):
+        """
+        Shows the resize cursor on the edges of a selected container.
+
+        :param position: position in the view, None to hide the resize cursor
+        :returns: True if the resize cursor is shown
+        """
+
+        cursors = {"tl": QtCore.Qt.CursorShape.SizeFDiagCursor, "br": QtCore.Qt.CursorShape.SizeFDiagCursor,
+                   "tr": QtCore.Qt.CursorShape.SizeBDiagCursor, "bl": QtCore.Qt.CursorShape.SizeBDiagCursor,
+                   "l": QtCore.Qt.CursorShape.SizeHorCursor, "r": QtCore.Qt.CursorShape.SizeHorCursor,
+                   "t": QtCore.Qt.CursorShape.SizeVerCursor, "b": QtCore.Qt.CursorShape.SizeVerCursor}
+        adding = any((self._adding_link, self._adding_note, self._adding_rectangle, self._adding_ellipse, self._adding_line))
+        found = self._containers.resizeEdgeAt(position) if position is not None and not adding else None
+        if found:
+            self.viewport().setCursor(cursors[found[1]])
+            self._container_cursor = True
+        elif self._container_cursor:
+            self._container_cursor = False
+            # show the cursor of the view again
+            self.viewport().unsetCursor()
+        return self._container_cursor
 
     def mouseDoubleClickEvent(self, event):
         """
@@ -1056,6 +1187,15 @@ class GraphicsView(QtWidgets.QGraphicsView):
         item = self.itemAt(event.position().toPoint())
 
         if not self._adding_link:
+            container = self._containers.containerAt(event.position().toPoint())
+            if container and container.titleRect().contains(container.mapFromScene(self.mapToScene(event.position().toPoint()))):
+                self._containers.edit(container)
+                event.accept()
+                return
+            if container and not container.editing():
+                self._containers.enter(container)
+                event.accept()
+                return
             if isinstance(item, NodeItem) and item.node().initialized():
                 item.setSelected(True)
                 if item.node().status() == Node.stopped or item.node().consoleType() == "none" or item.node().consoleType() is None:
@@ -1100,12 +1240,23 @@ class GraphicsView(QtWidgets.QGraphicsView):
         """
 
         # check if what is dragged is handled by this view
-        if event.mimeData().hasFormat("text/uri-list") \
-                or event.mimeData().hasFormat("application/x-gns3-template"):
+        is_template = event.mimeData().hasFormat("application/x-gns3-template")
+        self._containers.showDropTarget(self.mapToScene(event.position().toPoint()) if is_template else None)
+        if event.mimeData().hasFormat("text/uri-list") or is_template:
             event.acceptProposedAction()
             event.accept()
         else:
             event.ignore()
+
+    def dragLeaveEvent(self, event):
+        """
+        Handles all drag leave events.
+
+        :param event: QDragLeaveEvent instance
+        """
+
+        self._containers.showDropTarget(None)
+        super().dragLeaveEvent(event)
 
     def dropEvent(self, event):
         """
@@ -1117,6 +1268,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
         log.debug("Drop event received with mime data: {}".format(event.mimeData().formats()))
         # check if what has been dropped is handled by this view
         if event.mimeData().hasFormat("application/x-gns3-template"):
+            container = self._containers.showDropTarget(self.mapToScene(event.position().toPoint()))
+            self._containers.showDropTarget(None)
             template_id = event.mimeData().data("application/x-gns3-template").data().decode()
             event.setDropAction(QtCore.Qt.DropAction.CopyAction)
             event.accept()
@@ -1128,11 +1281,11 @@ class GraphicsView(QtWidgets.QGraphicsView):
                     for node_number in range(integer):
                         x = event.position().x() - (150 // 2) + (node_number % max_nodes_per_line) * offset
                         y = event.position().y() - (70 // 2) + (node_number // max_nodes_per_line) * offset
-                        if self.createNodeFromTemplateId(template_id, QtCore.QPointF(x, y)) is False:
+                        if self.createNodeFromTemplateId(template_id, QtCore.QPointF(x, y), container) is False:
                             event.ignore()
                             break
             else:
-                if self.createNodeFromTemplateId(template_id, event.position()) is False:
+                if self.createNodeFromTemplateId(template_id, event.position(), container) is False:
                     event.ignore()
         elif event.mimeData().hasFormat("text/uri-list") and event.mimeData().hasUrls():
             # This should not arrive but we received bug report with it...
@@ -1333,8 +1486,30 @@ class GraphicsView(QtWidgets.QGraphicsView):
             reset_label_position_action.triggered.connect(self.resetLabelPositionActionSlot)
             menu.addAction(reset_label_position_action)
 
-        # item must have no parent
-        if True in list(map(lambda item: item.parentItem() is None, items)):
+        if self._containers.selectedItems():
+            create_container_action = QtGui.QAction("Create container", menu)
+            create_container_action.setIcon(self._main_window.uiCreateContainerAction.icon())
+            create_container_action.triggered.connect(self._containers.createFromSelection)
+            menu.addAction(create_container_action)
+
+        containers = [item for item in items if isinstance(item, ContainerItem)]
+        if len(containers) == 1:
+            enter_container_action = QtGui.QAction("Enter container", menu)
+            enter_container_action.triggered.connect(lambda: self._containers.enter(containers[0]))
+            menu.addAction(enter_container_action)
+
+            edit_container_action = QtGui.QAction("Edit container", menu)
+            edit_container_action.setIcon(get_icon("edit.svg"))
+            edit_container_action.triggered.connect(lambda: self._containers.edit(containers[0]))
+            menu.addAction(edit_container_action)
+
+        if containers:
+            unpack_container_action = QtGui.QAction("Unpack container", menu)
+            unpack_container_action.triggered.connect(self._containers.unpack)
+            menu.addAction(unpack_container_action)
+
+        # item must be a node or a drawing
+        if True in list(map(lambda item: itemReference(item) is not None, items)):
 
             if len(items) > 1:
                 horizontal_align_action = QtGui.QAction("Align horizontally", menu)
@@ -1826,33 +2001,29 @@ class GraphicsView(QtWidgets.QGraphicsView):
                                                                                                                                                          router.name(),
                                                                                                                                                          ios_image))
 
+    @staticmethod
+    def drawingType(item):
+        """
+        Returns the type of a drawing, see createDrawingItem().
+
+        :param item: DrawingItem instance
+        """
+
+        for drawing_type, drawing_class in (("container", ContainerItem), ("ellipse", EllipseItem), ("text", TextItem),
+                                            ("rect", RectangleItem), ("line", LineItem)):
+            if isinstance(item, drawing_class):
+                return drawing_type
+        return "image"
+
     def duplicateActionSlot(self):
         """
         Slot to receive events from the duplicate action in the
         contextual menu.
         """
 
-        for item in self.scene().selectedItems():
-            if isinstance(item, DrawingItem):
-                if isinstance(item, EllipseItem):
-                    type = "ellipse"
-                elif isinstance(item, TextItem):
-                    type = "text"
-                elif isinstance(item, RectangleItem):
-                    type = "rect"
-                else:
-                    type = "image"
-
-                self.createDrawingItem(
-                    type,
-                    int(item.pos().x()) + 20,
-                    int(item.pos().y()) + 20,
-                    item.zValue(),
-                    rotation=item.rotation(),
-                    svg=item.toSvg()
-                )
-            elif isinstance(item, NodeItem):
-                item.node().duplicate(item.pos().x() + 20, item.pos().y() + 20, item.zValue())
+        items = self._containers.selectedItems()
+        if items:
+            self._containers.duplicate(items)
 
     def styleActionSlot(self):
         """
@@ -1919,6 +2090,29 @@ class GraphicsView(QtWidgets.QGraphicsView):
                 for link in links:
                     link.adjust()
 
+    def _saveItem(self, item):
+        """
+        Saves an item, with its content if it is a container.
+
+        :param item: item on the scene
+        """
+
+        if isinstance(item, ContainerItem):
+            self._containers.save([item])
+        elif itemReference(item):
+            item.updateNode()
+
+    def _alignableItems(self):
+        """
+        Returns the selected items that can be aligned: their positions are
+        relative to the container they are in.
+
+        :returns: list of items
+        """
+
+        items = self._containers.selectedItems()
+        return [item for item in items if item.parentItem() is items[0].parentItem()]
+
     def horizontalAlignmentSlot(self):
         """
         Slot to receive events from the horizontal align action in the
@@ -1926,13 +2120,12 @@ class GraphicsView(QtWidgets.QGraphicsView):
         """
 
         horizontal_pos = None
-        for item in self.scene().selectedItems():
-            if item.parentItem() is None:
-                if horizontal_pos is None:
-                    horizontal_pos = item.y() + item.boundingRect().height() / 2
-                item.setX(item.x())
-                item.setY(horizontal_pos - item.boundingRect().height() / 2)
-                item.updateNode()
+        for item in self._alignableItems():
+            if horizontal_pos is None:
+                horizontal_pos = item.y() + item.boundingRect().height() / 2
+            item.setX(item.x())
+            item.setY(horizontal_pos - item.boundingRect().height() / 2)
+            self._saveItem(item)
 
     def verticalAlignmentSlot(self):
         """
@@ -1941,13 +2134,12 @@ class GraphicsView(QtWidgets.QGraphicsView):
         """
 
         vertical_position = None
-        for item in self.scene().selectedItems():
-            if item.parentItem() is None:
-                if vertical_position is None:
-                    vertical_position = item.x() + item.boundingRect().width() / 2
-                item.setX(vertical_position - item.boundingRect().width() / 2)
-                item.setY(item.y())
-                item.updateNode()
+        for item in self._alignableItems():
+            if vertical_position is None:
+                vertical_position = item.x() + item.boundingRect().width() / 2
+            item.setX(vertical_position - item.boundingRect().width() / 2)
+            item.setY(item.y())
+            self._saveItem(item)
 
     def raiseLayerActionSlot(self):
         """
@@ -1961,7 +2153,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
                     log.error("Cannot move object to a upper layer because it is locked")
                     continue
                 item.setZValue(item.zValue() + 1)
-                item.updateNode()
+                self._saveItem(item)
                 item.update()
 
     def lowerLayerActionSlot(self):
@@ -1976,7 +2168,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
                     log.error("Cannot move object to a lower layer because it is locked")
                     continue
                 item.setZValue(item.zValue() - 1)
-                item.updateNode()
+                self._saveItem(item)
                 item.update()
 
     def lockActionSlot(self):
@@ -1991,7 +2183,7 @@ class GraphicsView(QtWidgets.QGraphicsView):
                     item.setLocked(False)
                 else:
                     item.setLocked(True)
-                if item.parentItem() is None:
+                if itemReference(item):
                     item.updateNode()
                 item.update()
 
@@ -2002,7 +2194,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
         """
 
         selected_nodes = []
-        for item in self.scene().selectedItems():
+        selected_items = self._containers.withContent(self._containers.selectedItems())
+        for item in selected_items:
             if isinstance(item, NodeItem):
                 node = item.node()
                 if node.locked():
@@ -2021,12 +2214,18 @@ class GraphicsView(QtWidgets.QGraphicsView):
                                                    QtWidgets.QMessageBox.StandardButton.Yes, QtWidgets.QMessageBox.StandardButton.No)
             if reply == QtWidgets.QMessageBox.StandardButton.No:
                 return
-        for item in self.scene().selectedItems():
+        parents = [item.parentItem() for item in selected_items if item.parentItem() and item.parentItem() not in selected_items]
+        for item in selected_items:
+            # Qt removes the children of an item with it
+            setContainer(item, None)
+        for item in selected_items:
             if isinstance(item, NodeItem):
                 item.node().delete()
                 self._topology.removeNode(item.node())
-            elif item.parentItem() is None:
+            else:
                 item.delete()
+        if parents:
+            self._containers.save(parents)
 
         self.scene().clearSelection()
         self.toggleUiDeviceMenu()
@@ -2051,12 +2250,54 @@ class GraphicsView(QtWidgets.QGraphicsView):
             raise ModuleError("Please select a server")
         return server
 
-    def createNodeFromTemplateId(self, template_id, pos):
+    def createNodeFromTemplateId(self, template_id, pos, container=None):
         """
         Ask the server to create a node using this template
+
+        :param template_id: template ID
+        :param pos: position in the view
+        :param container: ContainerItem instance where the node is added
         """
         pos = self.mapToScene(pos.toPoint())
-        return TemplateManager().instance().createNodeFromTemplateId(self._topology.project(), template_id, pos.x(), pos.y())
+        callback = None
+        if container:
+            # the container can be moved before the server has created the node
+            callback = qpartial(self._nodeCreatedInContainerCallback, container, container.mapFromScene(pos))
+        return TemplateManager().instance().createNodeFromTemplateId(self._topology.project(), template_id, pos.x(), pos.y(), callback=callback)
+
+    def _nodeCreatedInContainerCallback(self, container, position, result, error=False, **kwargs):
+        """
+        Callback to add a new node to a container.
+
+        :param container: ContainerItem instance
+        :param position: position relative to the container
+        :param result: server response
+        :param error: indicates an error (boolean)
+        """
+
+        if error or sip.isdeleted(container) or container.scene() is None:
+            return
+        item = self.nodeItemFromServer(result)
+        if item:
+            setContainer(item, container)
+            setPosWithoutSnapping(item, container.mapToScene(position))
+            self._containers.save([item])
+
+    def nodeItemFromServer(self, node_data):
+        """
+        Returns the item of a new node. The notification that creates it can be
+        received after the server response.
+
+        :param node_data: node as returned by the server
+        :returns: NodeItem instance or None
+        """
+
+        if self._topology.getNodeFromUuid(node_data["node_id"]) is None:
+            self._topology.createNode(node_data)
+        for item in self.scene().items():
+            if isinstance(item, NodeItem) and item.node().node_id() == node_data["node_id"]:
+                return item
+        return None
 
     def createNodeItem(self, node, symbol, x, y):
         node.setSymbol(symbol)
@@ -2085,7 +2326,9 @@ class GraphicsView(QtWidgets.QGraphicsView):
 
     def createDrawingItem(self, type, x, y, z, locked=False, rotation=0, svg=None, drawing_id=None, create=True):
 
-        if type == "ellipse":
+        if type == "container":
+            item = ContainerItem(pos=QtCore.QPointF(x, y), z=z, locked=locked, project=self._topology.project(), drawing_id=drawing_id, svg=svg)
+        elif type == "ellipse":
             item = EllipseItem(pos=QtCore.QPointF(x, y), z=z, locked=locked, rotation=rotation, project=self._topology.project(), drawing_id=drawing_id, svg=svg)
         elif type == "rect":
             item = RectangleItem(pos=QtCore.QPointF(x, y), z=z, locked=locked, rotation=rotation, project=self._topology.project(), drawing_id=drawing_id, svg=svg)
@@ -2096,6 +2339,9 @@ class GraphicsView(QtWidgets.QGraphicsView):
         elif type == "text":
             item = TextItem(pos=QtCore.QPointF(x, y), z=z, rotation=rotation, locked=locked, project=self._topology.project(), drawing_id=drawing_id, svg=svg)
 
+        if drawing_id is not None and type != "container":
+            # changed by the import of a project
+            item.setIdentity(drawingIdentity(svg) or drawing_id)
         if drawing_id is None and create:
             item.create()
 
@@ -2131,6 +2377,10 @@ class GraphicsView(QtWidgets.QGraphicsView):
         self._node_grid_color = self.DEFAULT_NODE_GRID_COLOR
         self.viewport().update()
 
+    def drawForeground(self, painter, rect):
+        super().drawForeground(painter, rect)
+        self._containers.drawGuides(painter)
+
     def focusOutEvent(self, event):
         # A context menu or dialog steals focus: drop any unfinished gesture.
         if self._selection_origin is not None:
@@ -2141,6 +2391,8 @@ class GraphicsView(QtWidgets.QGraphicsView):
             self._dragging = False
             self._pan_origin = None
             self._restoreNavigationCursor()
+        self._containers.clearDrag()
+        self._containers.finishResize()
         super().focusOutEvent(event)
 
     def drawBackground(self, painter, rect):
