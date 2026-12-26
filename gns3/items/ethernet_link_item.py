@@ -101,6 +101,9 @@ class EthernetLinkItem(LinkItem):
         else:
             point = self.destination
         path.addEllipse(point.x() - offset, point.y() - offset, self._point_size, self._point_size)
+        covered = self._coveredArea()
+        if not covered.isEmpty():
+            path = path.subtracted(covered)
         return path
 
     def paint(self, painter, option, widget):
@@ -112,7 +115,7 @@ class EthernetLinkItem(LinkItem):
         :param widget: QWidget instance.
         """
 
-        QtWidgets.QGraphicsPathItem.paint(self, painter, option, widget)
+        self._paintPath(painter, option, widget)
         if not self._adding_flag:
 
             # points disappears if nodes are too close to each others.

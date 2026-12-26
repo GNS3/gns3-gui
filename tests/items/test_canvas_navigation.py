@@ -194,6 +194,7 @@ def test_escape_cancels_right_drag_and_restores_selection(canvas):
     QTest.keyClick(canvas, QtCore.Qt.Key.Key_Escape)
     assert canvas._selection_band is None
     assert node.isSelected()
+    QTest.mouseRelease(canvas.viewport(), RIGHT, pos=QtCore.QPoint(700, 500))
     canvas._showDeviceContextualMenu.assert_not_called()
 
 
