@@ -50,7 +50,7 @@ class CrashReport:
     Report crash to a third party service
     """
 
-    DSN = "https://43c97f84ae5817b856e2f6182c5b95d7@o19455.ingest.us.sentry.io/38506"
+    DSN = "https://586d79373e276ac362545fe8fa08e292@o19455.ingest.us.sentry.io/38506"
     _instance = None
 
     def __init__(self):
