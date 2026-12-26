@@ -23,8 +23,8 @@
 # or negative for a release candidate or beta (after the base version
 # number has been incremented)
 
-__version__ = "2.2.64"
-__version_info__ = (2, 2, 64, 0)
+__version__ = "2.2.65.dev1"
+__version_info__ = (2, 2, 65, 99)
 
 if "dev" in __version__:
     try:
