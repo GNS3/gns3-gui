@@ -1,5 +1,9 @@
 # Change Log
 
+## 2.2.64 26/12/2026
+
+* No changes
+
 ## 2.2.63 06/12/2026
 
 * revert: allow support for Python 3.9 (#3887)
