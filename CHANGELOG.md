@@ -1,5 +1,16 @@
 # CHANGELOG.md
 
+## 3.1.0b1 31/12/2026
+
+## What's Changed
+### New Features
+* feat: draw shapes and lines with the mouse and preview their style by @redlintles in [#3894](https://github.com/GNS3/gns3-gui/pull/3894)
+* feat: update default template symbols by @grossmj in [#3900](https://github.com/GNS3/gns3-gui/pull/3900)
+* feat: group nodes and drawings in named containers by @redlintles in [#3895](https://github.com/GNS3/gns3-gui/pull/3895)
+### Refactoring
+* refactor: remove VirtualBox and VMware support by @grossmj in [#3898](https://github.com/GNS3/gns3-gui/pull/3898)
+**Full Changelog**: https://github.com/GNS3/gns3-gui/compare/v3.1.0a8...v3.1.0b1
+
 ## 3.1.0a8 08/12/2026
 
 <!-- Release notes generated using configuration in .github/release.yml at 3.1 -->
