@@ -681,6 +681,9 @@ class HTTPClient(QtCore.QObject):
         request = self._request(url)
         request = self._addAuth(request)
         request.setHeader(QtNetwork.QNetworkRequest.KnownHeaders.UserAgentHeader, f"GNS3 QT Client v{__version__}")
+        # The server closes idle connections after 5 seconds. Over TLS, Qt may not notice and reuse a dead
+        # connection ("Connection closed" on POST, DELETE etc.), so we must expire them before the server does.
+        request.setAttribute(QtNetwork.QNetworkRequest.Attribute.ConnectionCacheExpiryTimeoutSecondsAttribute, 4)
         return request
 
     def _executeHTTPQuery(
@@ -828,7 +831,7 @@ class HTTPClient(QtCore.QObject):
                 raise HttpClientError(f"Request to '{reply.url().toString()}' has returned HTTP code {status}")
             return content
         elif reply.error() == QtNetwork.QNetworkReply.NetworkError.NetworkSessionFailedError:
-            return  # ignore the network session failed error to let the network manager recover from it
+            return None  # ignore the network session failed error to let the network manager recover from it
         elif reply.error() == QtNetwork.QNetworkReply.NetworkError.OperationCanceledError:
             raise HttpClientCancelledRequestError("Request cancelled")
         else:
